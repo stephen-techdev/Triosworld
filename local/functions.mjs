@@ -16,6 +16,16 @@ import { HttpError, readRaw, sendJson } from './http.mjs';
 
 const FUNCTIONS_DIR = resolve(local.root, 'supabase', 'functions');
 const BUILD_DIR = resolve(local.root, 'local', '.build');
+
+// Literal dynamic imports are needed so Vercel's function tracer includes the
+// prebuilt bundles in the lambda. They only run after installDeno() below.
+const PREBUILT_FUNCTIONS = {
+  'trios-admin': () => import('./.build/trios-admin.mjs'),
+  'trios-auth': () => import('./.build/trios-auth.mjs'),
+  'trios-order-image': () => import('./.build/trios-order-image.mjs'),
+  'trios-pay': () => import('./.build/trios-pay.mjs'),
+};
+
 const HOP_BY_HOP = new Set([
   'connection',
   'keep-alive',
@@ -112,7 +122,12 @@ async function newestSourceMtime() {
       }
     }
   };
-  await walk(FUNCTIONS_DIR);
+  try {
+    await walk(FUNCTIONS_DIR);
+  } catch (error) {
+    // Vercel only ships the prebuilt bundles, not the TypeScript source tree.
+    if (error?.code !== 'ENOENT') throw error;
+  }
   return newest;
 }
 
@@ -121,25 +136,28 @@ async function ensureBundle(slug) {
 
   const entry = resolve(FUNCTIONS_DIR, slug, 'index.ts');
   const outfile = resolve(BUILD_DIR, `${slug}.mjs`);
-  const newest = await newestSourceMtime();
-  const cached = buildCache.get(slug);
 
-  if (cached && cached.newest === newest) return cached;
-
+  // On Vercel there is no TypeScript source tree; newestSourceMtime() returns 0
+  // and the prebuilt bundle is used as-is. Locally, rebuild when source changed.
+  let newest = 0;
   try {
     await stat(entry);
+    newest = await newestSourceMtime();
   } catch {
-    throw new HttpError(404, { error: `Function ${slug} not found` });
+    newest = 0;
   }
 
-  let prebuilt = false;
+  let bundleMtime = 0;
   try {
-    prebuilt = (await stat(outfile)).mtimeMs >= newest;
+    bundleMtime = (await stat(outfile)).mtimeMs;
   } catch {
-    prebuilt = false;
+    bundleMtime = 0;
   }
 
-  if (!prebuilt) {
+  const cached = buildCache.get(slug);
+  if (cached && cached.newest === newest) return cached;
+
+  if (newest > bundleMtime) {
     await esbuild.build({
       absWorkingDir: local.root,
       entryPoints: [entry],
@@ -151,6 +169,8 @@ async function ensureBundle(slug) {
       logLevel: 'silent',
       plugins: [npmPlugin],
     });
+  } else if (!bundleMtime) {
+    throw new HttpError(404, { error: `Function ${slug} not found` });
   }
 
   const info = {
@@ -170,8 +190,13 @@ async function loadFunction(slug) {
 
     installDeno();
     capturedHandler = null;
-    const url = `${pathToFileURL(info.outfile).href}?v=${info.newest}-${randomUUID()}`;
-    await import(url);
+    const prebuilt = PREBUILT_FUNCTIONS[slug];
+    if (prebuilt) {
+      await prebuilt();
+    } else {
+      const url = `${pathToFileURL(info.outfile).href}?v=${info.newest}-${randomUUID()}`;
+      await import(url);
+    }
     if (typeof capturedHandler !== 'function') {
       throw new Error(`Function ${slug} did not register a Deno.serve handler`);
     }

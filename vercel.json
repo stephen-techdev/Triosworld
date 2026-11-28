@@ -44,5 +44,18 @@
       ]
     }
   ],
-  "rewrites": [{ "source": "/(.*)", "destination": "/index.html" }]
+  "crons": [
+    {
+      "path": "/functions/v1/trios-order-image/cleanup",
+      "schedule": "0 3 * * *"
+    }
+  ],
+  "rewrites": [
+    { "source": "/rest/v1/(.+)", "destination": "/api/gateway?__gateway_path=/rest/v1/$1" },
+    { "source": "/auth/v1/(.+)", "destination": "/api/gateway?__gateway_path=/auth/v1/$1" },
+    { "source": "/storage/v1/(.+)", "destination": "/api/gateway?__gateway_path=/storage/v1/$1" },
+    { "source": "/functions/v1/(.+)", "destination": "/api/gateway?__gateway_path=/functions/v1/$1" },
+    { "source": "/health", "destination": "/api/gateway?__gateway_path=/health" },
+    { "source": "/((?!api/?|rest/v1/|auth/v1/|storage/v1/|functions/v1/|health$).*)", "destination": "/index.html" }
+  ]
 }

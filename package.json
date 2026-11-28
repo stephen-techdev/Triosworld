@@ -5,27 +5,38 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "dev:neon": "node scripts/dev-neon.mjs",
+    "neon:server": "node local/server.mjs",
+    "neon:export": "node scripts/export-supabase.mjs",
+    "neon:import": "node scripts/import-neon.mjs",
     "build": "vite build",
-    "prebuild": "node scripts/check-payment-csp.mjs && node scripts/check-functions.mjs",
+    "prebuild": "node scripts/check-payment-csp.mjs && node scripts/check-functions.mjs && node scripts/prebuild-functions.mjs",
     "lint": "eslint .",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit -p tsconfig.app.json",
     "sync-prices": "node scripts/sync-prices.mjs",
     "hash-password": "node scripts/hash-password.mjs",
-    "check:functions": "node scripts/check-functions.mjs"
+    "check:functions": "node scripts/check-functions.mjs",
+    "prebuild:functions": "node scripts/prebuild-functions.mjs",
+    "neon:import:storage": "node scripts/import-neon-storage.mjs",
+    "neon:verify": "node scripts/verify-migration.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.57.4",
+    "esbuild": "^0.21.5",
     "framer-motion": "^14.3.0",
     "jspdf": "^4.2.1",
     "lucide-react": "^0.446.0",
+    "pg": "^8.23.1",
     "qrcode": "^1.5.4",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
-    "react-router-dom": "^7.18.4"
+    "react-router-dom": "^7.18.4",
+    "tsx": "^4.23.15"
   },
   "devDependencies": {
     "@eslint/js": "^9.9.1",
+    "@types/pg": "^8.23.1",
     "@types/qrcode": "^1.5.6",
     "@types/react": "^18.3.5",
     "@types/react-dom": "^18.3.0",

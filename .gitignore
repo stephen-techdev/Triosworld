@@ -28,3 +28,11 @@ supabase/.temp/
 
 # Local audit screenshots
 /*.png
+
+# Local Neon backend: generated data, downloaded storage, bundled functions,
+# and throwaway verification scripts. .env.neon.local is covered by .env*.
+local/data/
+local/storage/
+local/.build/
+local/backups/
+local/_test-*.mjs

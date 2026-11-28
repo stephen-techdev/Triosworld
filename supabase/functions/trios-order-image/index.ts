@@ -80,10 +80,16 @@ Deno.serve(async (req: Request) => {
      * hours. A scheduled job calls this once an hour; anything older than the
      * window is deleted, so the bucket never fills up with order pictures.
      */
-    if (path === "/cleanup" && req.method === "POST") {
+    if (path === "/cleanup" && (req.method === "POST" || req.method === "GET")) {
       const expected = Deno.env.get("ORDER_CLEANUP_SECRET") ?? "";
       const given = req.headers.get("x-cleanup-secret") ?? "";
-      if (!expected || given !== expected) return json({ error: "Not allowed" }, 401);
+      const auth = req.headers.get("authorization") ?? "";
+      const bearer = auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
+      // Vercel Cron sends GET + Authorization: Bearer <CRON_SECRET>; the
+      // original manual POST + x-cleanup-secret call stays supported.
+      if (!expected || (given !== expected && bearer !== expected)) {
+        return json({ error: "Not allowed" }, 401);
+      }
 
       const hours = Number(Deno.env.get("ORDER_IMAGE_TTL_HOURS") ?? "48");
       const cutoff = Date.now() - hours * 60 * 60 * 1000;

@@ -1,13 +1,17 @@
 /**
- * Local file storage with the small slice of the Supabase Storage API the app
- * uses: public/private object reads, upload, remove and list.
+ * Supabase Storage-compatible file layer.
  *
- * Files live under local/storage/<bucket>/<path>. The bucket list mirrors the
- * three production buckets exported from Supabase.
+ * file driver  -> local/storage/<bucket>/<path> (localhost testing)
+ * neon driver  -> public.storage_objects bytea rows (hosted/Vercel mode)
+ *
+ * Vercel functions have an ephemeral/read-only filesystem, so production must
+ * use the Neon driver. Both drivers expose the same subset of Storage used by
+ * the storefront and the order-image function.
  */
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readFile, readdir, stat, unlink, writeFile } from 'node:fs/promises';
 import { dirname, extname, resolve, sep } from 'node:path';
+import { query } from './db.mjs';
 import { local } from './env.mjs';
 import { HttpError, readJson, readRaw, sendJson } from './http.mjs';
 
@@ -31,12 +35,22 @@ const MIME = {
   '.webp': 'image/webp',
 };
 
+const useNeon = () => local.storageDriver === 'neon';
+
 function storageError(status, message, code = 'StorageError') {
   return new HttpError(status, { statusCode: String(status), error: code, message });
 }
 
 function bucketConfig(name) {
   return BUCKETS[name] ?? null;
+}
+
+function contentTypeFor(file) {
+  return MIME[extname(file).toLowerCase()] ?? 'application/octet-stream';
+}
+
+function decodePath(parts) {
+  return parts.map((part) => decodeURIComponent(part)).join('/');
 }
 
 function safeObjectPath(bucket, objectPath) {
@@ -48,24 +62,23 @@ function safeObjectPath(bucket, objectPath) {
   return target;
 }
 
-function contentTypeFor(file) {
-  return MIME[extname(file).toLowerCase()] ?? 'application/octet-stream';
-}
-
-function decodePath(parts) {
-  return parts.map((part) => decodeURIComponent(part)).join('/');
-}
-
-async function serveObject(req, res, bucket, objectPath, { isPublic }) {
-  const config = bucketConfig(bucket);
-  if (!config) throw storageError(404, 'Bucket not found', 'BucketNotFound');
-  if (!isPublic && !config.public) {
-    // The private bucket is only read by the service role in production.
-    const key = String(req.headers.apikey ?? '');
-    const auth = String(req.headers.authorization ?? '');
-    if (key !== local.serviceKey && auth !== `Bearer ${local.serviceKey}`) {
-      throw storageError(400, 'Object not found', 'NotFound');
-    }
+async function readStored(bucket, objectPath) {
+  if (useNeon()) {
+    const { rows } = await query(
+      `select bytes, content_type, is_public, created_at, updated_at
+         from public.storage_objects
+        where bucket = $1 and name = $2`,
+      [bucket, objectPath],
+    );
+    const row = rows[0];
+    if (!row) return null;
+    return {
+      bytes: Buffer.from(row.bytes),
+      contentType: row.content_type,
+      isPublic: row.is_public,
+      createdAt: new Date(row.created_at),
+      updatedAt: new Date(row.updated_at),
+    };
   }
 
   const file = safeObjectPath(bucket, objectPath);
@@ -73,31 +86,41 @@ async function serveObject(req, res, bucket, objectPath, { isPublic }) {
   try {
     info = await stat(file);
   } catch {
-    throw storageError(404, 'Object not found', 'NotFound');
+    return null;
   }
-  if (!info.isFile()) throw storageError(404, 'Object not found', 'NotFound');
-
-  const bytes = await readFile(file);
-  res.writeHead(200, {
-    'Content-Type': contentTypeFor(file),
-    'Content-Length': bytes.length,
-    'Cache-Control': config.public ? 'public, max-age=3600' : 'private, max-age=0, no-store',
-    'Last-Modified': info.mtime.toUTCString(),
-    'Accept-Ranges': 'none',
-  });
-  if (req.method === 'HEAD') res.end();
-  else res.end(bytes);
+  if (!info.isFile()) return null;
+  return {
+    bytes: await readFile(file),
+    contentType: contentTypeFor(file),
+    isPublic: BUCKETS[bucket]?.public ?? false,
+    createdAt: info.birthtimeMs > 0 ? info.birthtime : info.mtime,
+    updatedAt: info.mtime,
+  };
 }
 
-async function uploadObject(req, res, bucket, objectPath) {
-  const config = bucketConfig(bucket);
-  if (!config) throw storageError(404, 'Bucket not found', 'BucketNotFound');
-  if (req.headers.apikey !== local.serviceKey && req.headers.authorization !== `Bearer ${local.serviceKey}`) {
-    throw storageError(403, 'new row violates row-level security policy', 'Unauthorized');
+async function writeStored(bucket, objectPath, bytes, contentType, upsert) {
+  if (useNeon()) {
+    const exists = await query(
+      'select 1 from public.storage_objects where bucket = $1 and name = $2',
+      [bucket, objectPath],
+    );
+    if (!upsert && exists.rowCount > 0) {
+      throw storageError(409, 'The resource already exists', 'Duplicate');
+    }
+    await query(
+      `insert into public.storage_objects (bucket, name, bytes, content_type, is_public, created_at, updated_at)
+       values ($1, $2, $3, $4, $5, now(), now())
+       on conflict (bucket, name) do update
+         set bytes = excluded.bytes,
+             content_type = excluded.content_type,
+             is_public = excluded.is_public,
+             updated_at = now()`,
+      [bucket, objectPath, bytes, contentType, BUCKETS[bucket]?.public ?? false],
+    );
+    return;
   }
 
   const file = safeObjectPath(bucket, objectPath);
-  const upsert = String(req.headers['x-upsert'] ?? 'false') === 'true';
   if (!upsert) {
     try {
       await stat(file);
@@ -106,73 +129,78 @@ async function uploadObject(req, res, bucket, objectPath) {
       if (error instanceof HttpError) throw error;
     }
   }
-
-  const bytes = await readRaw(req, 8 * 1024 * 1024);
-  if (bytes.length === 0) throw storageError(400, 'The object is empty', 'EmptyObject');
-
   await mkdir(dirname(file), { recursive: true });
   await writeFile(file, bytes);
-
-  sendJson(res, 200, {
-    Id: randomUUID(),
-    Key: `${bucket}/${objectPath}`,
-  });
 }
 
-async function removeObjects(req, res, bucket) {
-  const config = bucketConfig(bucket);
-  if (!config) throw storageError(404, 'Bucket not found', 'BucketNotFound');
-  if (req.headers.apikey !== local.serviceKey && req.headers.authorization !== `Bearer ${local.serviceKey}`) {
-    throw storageError(403, 'new row violates row-level security policy', 'Unauthorized');
+async function removeStored(bucket, paths) {
+  if (paths.length === 0) return paths;
+  if (useNeon()) {
+    await query(
+      `delete from public.storage_objects
+        where bucket = $1 and name = any($2::text[])`,
+      [bucket, paths],
+    );
+    return paths;
   }
 
-  const body = await readJson(req);
-  const prefixes = Array.isArray(body.prefixes) ? body.prefixes : [];
   const removed = [];
-  for (const prefix of prefixes) {
-    if (typeof prefix !== 'string' || !prefix) continue;
+  for (const path of paths) {
     try {
-      await unlink(safeObjectPath(bucket, prefix));
-      removed.push({ name: prefix });
+      await unlink(safeObjectPath(bucket, path));
+      removed.push(path);
     } catch {
       // Removing an already-missing object is not an error for the caller.
     }
   }
-  sendJson(res, 200, removed);
+  return removed;
 }
 
-async function listObjects(req, res, bucket) {
-  const config = bucketConfig(bucket);
-  if (!config) throw storageError(404, 'Bucket not found', 'BucketNotFound');
-  if (req.headers.apikey !== local.serviceKey && req.headers.authorization !== `Bearer ${local.serviceKey}`) {
-    throw storageError(403, 'new row violates row-level security policy', 'Unauthorized');
+async function listStored(bucket, prefix) {
+  if (useNeon()) {
+    const pattern = prefix ? `${prefix.replace(/\/+$/, '')}/%` : '%';
+    const { rows } = await query(
+      `select name, content_type, octet_length(bytes)::int as size, created_at, updated_at
+         from public.storage_objects
+        where bucket = $1 and name like $2
+        order by name`,
+      [bucket, pattern],
+    );
+    return rows.map((row) => ({
+      name: row.name,
+      updated_at: new Date(row.updated_at).toISOString(),
+      created_at: new Date(row.created_at).toISOString(),
+      last_accessed_at: new Date(row.updated_at).toISOString(),
+      metadata: {
+        size: row.size,
+        mimetype: row.content_type,
+        cacheControl: 'max-age=3600',
+        eTag: createHash('md5').update(`${bucket}/${row.name}`).digest('hex'),
+        lastModified: new Date(row.updated_at).toUTCString(),
+        contentLength: row.size,
+        httpStatusCode: 200,
+      },
+    }));
   }
-
-  const body = await readJson(req);
-  const prefix = String(body.prefix ?? '').replace(/^\/+|\/+$/g, '');
-  const limit = Math.max(0, Math.min(Number(body.limit ?? 100) || 100, 1000));
-  const offset = Math.max(0, Number(body.offset ?? 0) || 0);
-  const search = String(body.search ?? '').toLowerCase();
-  const sortBy = body.sortBy && typeof body.sortBy === 'object' ? body.sortBy : { column: 'name', order: 'asc' };
 
   const dir = safeObjectPath(bucket, prefix || '.');
   let entries = [];
   try {
     entries = await readdir(dir, { withFileTypes: true });
   } catch {
-    sendJson(res, 200, []);
-    return;
+    return [];
   }
 
   const rows = [];
   for (const entry of entries) {
     if (!entry.isFile()) continue;
-    if (search && !entry.name.toLowerCase().includes(search)) continue;
-    const info = await stat(resolve(dir, entry.name)).catch(() => null);
+    const full = resolve(dir, entry.name);
+    const info = await stat(full).catch(() => null);
     if (!info) continue;
+    const name = prefix ? `${prefix}/${entry.name}` : entry.name;
     rows.push({
       name: entry.name,
-      id: createHash('sha1').update(`${bucket}/${prefix}/${entry.name}`).digest('hex'),
+      id: createHash('sha1').update(`${bucket}/${name}`).digest('hex'),
       updated_at: info.mtime.toISOString(),
       created_at: (info.birthtimeMs > 0 ? info.birthtime : info.mtime).toISOString(),
       last_accessed_at: info.atime.toISOString(),
@@ -187,6 +215,81 @@ async function listObjects(req, res, bucket) {
       },
     });
   }
+  return rows;
+}
+
+async function serveObject(req, res, bucket, objectPath, { isPublic }) {
+  const config = bucketConfig(bucket);
+  if (!config) throw storageError(404, 'Bucket not found', 'BucketNotFound');
+  if (!isPublic && !config.public) {
+    // The private bucket is only read by the service role in production.
+    const key = String(req.headers.apikey ?? '');
+    const auth = String(req.headers.authorization ?? '');
+    if (key !== local.serviceKey && auth !== `Bearer ${local.serviceKey}`) {
+      throw storageError(400, 'Object not found', 'NotFound');
+    }
+  }
+
+  const stored = await readStored(bucket, objectPath);
+  if (!stored) throw storageError(404, 'Object not found', 'NotFound');
+
+  res.writeHead(200, {
+    'Content-Type': stored.contentType,
+    'Content-Length': stored.bytes.length,
+    'Cache-Control': config.public ? 'public, max-age=3600' : 'private, max-age=0, no-store',
+    'Last-Modified': stored.updatedAt.toUTCString(),
+    'Accept-Ranges': 'none',
+  });
+  if (req.method === 'HEAD') res.end();
+  else res.end(stored.bytes);
+}
+
+function requireService(req) {
+  if (req.headers.apikey !== local.serviceKey && req.headers.authorization !== `Bearer ${local.serviceKey}`) {
+    throw storageError(403, 'new row violates row-level security policy', 'Unauthorized');
+  }
+}
+
+async function uploadObject(req, res, bucket, objectPath) {
+  const config = bucketConfig(bucket);
+  if (!config) throw storageError(404, 'Bucket not found', 'BucketNotFound');
+  requireService(req);
+
+  const bytes = await readRaw(req, 8 * 1024 * 1024);
+  if (bytes.length === 0) throw storageError(400, 'The object is empty', 'EmptyObject');
+  await writeStored(bucket, objectPath, bytes, contentTypeFor(objectPath), String(req.headers['x-upsert'] ?? 'false') === 'true');
+
+  sendJson(res, 200, {
+    Id: randomUUID(),
+    Key: `${bucket}/${objectPath}`,
+  });
+}
+
+async function removeObjects(req, res, bucket) {
+  const config = bucketConfig(bucket);
+  if (!config) throw storageError(404, 'Bucket not found', 'BucketNotFound');
+  requireService(req);
+
+  const body = await readJson(req);
+  const prefixes = Array.isArray(body.prefixes) ? body.prefixes : [];
+  const removed = await removeStored(bucket, prefixes.filter((p) => typeof p === 'string' && p));
+  sendJson(res, 200, removed.map((name) => ({ name })));
+}
+
+async function listObjects(req, res, bucket) {
+  const config = bucketConfig(bucket);
+  if (!config) throw storageError(404, 'Bucket not found', 'BucketNotFound');
+  requireService(req);
+
+  const body = await readJson(req);
+  const prefix = String(body.prefix ?? '').replace(/^\/+|\/+$/g, '');
+  const limit = Math.max(0, Math.min(Number(body.limit ?? 100) || 100, 1000));
+  const offset = Math.max(0, Number(body.offset ?? 0) || 0);
+  const search = String(body.search ?? '').toLowerCase();
+  const sortBy = body.sortBy && typeof body.sortBy === 'object' ? body.sortBy : { column: 'name', order: 'asc' };
+
+  let rows = await listStored(bucket, prefix);
+  if (search) rows = rows.filter((row) => row.name.toLowerCase().includes(search));
 
   const column = sortBy.column === 'created_at' || sortBy.column === 'updated_at' ? sortBy.column : 'name';
   const direction = String(sortBy.order ?? 'asc').toLowerCase() === 'desc' ? -1 : 1;

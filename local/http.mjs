@@ -1,4 +1,5 @@
 import { Buffer } from 'node:buffer';
+import { local } from './env.mjs';
 
 export class HttpError extends Error {
   constructor(status, body) {
@@ -12,13 +13,24 @@ export function corsHeaders(req) {
   // Echo the browser's preflight list so every supabase-js version passes,
   // including headers newer than this file (e.g. x-supabase-api-version).
   const requested = req?.headers?.['access-control-request-headers'];
+  const origin = String(req?.headers?.origin ?? '').replace(/\/+$/, '');
+  const allowed = local.allowedOrigins;
+  let allowOrigin = '*';
+
+  if (allowed.length > 0) {
+    // Never reflect an unknown origin in production. Returning the first
+    // allowed origin makes the browser block a disallowed caller outright.
+    allowOrigin = origin && allowed.includes(origin) ? origin : allowed[0];
+  }
+
   return {
-    'Access-Control-Allow-Origin': '*',
+    'Access-Control-Allow-Origin': allowOrigin,
     'Access-Control-Allow-Methods': 'GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS',
     'Access-Control-Allow-Headers':
       requested ||
       'Content-Type, Authorization, apikey, x-client-info, x-upsert, x-cleanup-secret, Prefer, Accept, Accept-Profile, Content-Profile, Range, X-Client-Info',
     'Access-Control-Expose-Headers': 'Content-Range, Content-Length, Content-Type',
+    Vary: 'Origin',
   };
 }
 

@@ -313,10 +313,25 @@ async function handleAdminDeleteUser(req, res, url, ctx) {
 }
 
 function handleAuthorize(req, res, url) {
-  const site = String(env.VITE_SITE_URL || 'http://localhost:5173').replace(/\/+$/, '');
-  const message = encodeURIComponent('Google sign-in is not available in local mode.');
+  const site = String(env.VITE_SITE_URL || local.publicUrl || 'http://localhost:5173').replace(/\/+$/, '');
+  const message = encodeURIComponent('Google sign-in is not enabled for this store yet.');
   res.writeHead(302, { Location: `${site}/login?error=${message}` });
   res.end();
+}
+
+function handleSettings(res) {
+  // Mirrors the production Supabase project: Google is switched off, email
+  // sign-in (the synthetic e-mail behind mobile/password auth) is on.
+  sendJson(res, 200, {
+    external: {
+      google: env.GOOGLE_OAUTH_ENABLED === 'true',
+      email: true,
+      phone: false,
+    },
+    disable_signup: false,
+    autoconfirm: true,
+    sms: { enable_signup: false },
+  });
 }
 
 export async function handleAuth(req, res, url, ctx) {
@@ -324,7 +339,12 @@ export async function handleAuth(req, res, url, ctx) {
     const path = url.pathname.replace(/^\/auth\/v1\/?/, '');
 
     if (path === '' || path === 'health') {
-      sendJson(res, 200, { version: 'local', name: 'triosworld-local-auth' });
+      sendJson(res, 200, { version: 'local', name: 'triosworld-gateway-auth' });
+      return;
+    }
+
+    if (path === 'settings' && req.method === 'GET') {
+      handleSettings(res);
       return;
     }
 

@@ -11,7 +11,7 @@ import { readdir, stat } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import esbuild from 'esbuild';
-import { readEnvFile, local } from './env.mjs';
+import { env, readEnvFile, local } from './env.mjs';
 import { HttpError, readRaw, sendJson } from './http.mjs';
 
 const FUNCTIONS_DIR = resolve(local.root, 'supabase', 'functions');
@@ -33,12 +33,12 @@ const fileEnv = readEnvFile(resolve(local.root, '.env.neon.local'));
 const functionEnv = {
   ...fileEnv,
   ...Object.fromEntries(Object.entries(process.env).filter(([, value]) => value !== undefined)),
-  SUPABASE_URL: local.supabaseUrl,
+  SUPABASE_URL: local.publicUrl.replace(/\/+$/, ''),
   SUPABASE_ANON_KEY: local.anonKey,
   SUPABASE_SERVICE_ROLE_KEY: local.serviceKey,
   ADMIN_SESSION_SECRET: local.adminSessionSecret,
-  PAYMENT_DEMO_MODE: fileEnv.PAYMENT_DEMO_MODE || 'true',
-  CHECKOUT_ORIGIN: fileEnv.CHECKOUT_ORIGIN || 'http://localhost:5173',
+  PAYMENT_DEMO_MODE: env.PAYMENT_DEMO_MODE || 'true',
+  CHECKOUT_ORIGIN: env.CHECKOUT_ORIGIN || 'http://localhost:5173',
 };
 
 let capturedHandler = null;
@@ -132,17 +132,26 @@ async function ensureBundle(slug) {
     throw new HttpError(404, { error: `Function ${slug} not found` });
   }
 
-  await esbuild.build({
-    absWorkingDir: local.root,
-    entryPoints: [entry],
-    outfile,
-    bundle: true,
-    platform: 'node',
-    format: 'esm',
-    target: 'node20',
-    logLevel: 'silent',
-    plugins: [npmPlugin],
-  });
+  let prebuilt = false;
+  try {
+    prebuilt = (await stat(outfile)).mtimeMs >= newest;
+  } catch {
+    prebuilt = false;
+  }
+
+  if (!prebuilt) {
+    await esbuild.build({
+      absWorkingDir: local.root,
+      entryPoints: [entry],
+      outfile,
+      bundle: true,
+      platform: 'node',
+      format: 'esm',
+      target: 'node20',
+      logLevel: 'silent',
+      plugins: [npmPlugin],
+    });
+  }
 
   const info = {
     outfile,
@@ -184,7 +193,7 @@ function toRequest(req, body) {
   }
   const init = { method: req.method, headers };
   if (req.method !== 'GET' && req.method !== 'HEAD') init.body = body;
-  return new Request(`http://localhost:${local.port}${req.url}`, init);
+  return new Request(`${local.publicUrl.replace(/\/+$/, '')}${req.url}`, init);
 }
 
 export async function handleFunction(req, res, url) {

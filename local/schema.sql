@@ -356,6 +356,24 @@ create table if not exists public.auth_rate_limits (
 create index if not exists idx_auth_rate_limits_mobile on public.auth_rate_limits(mobile, attempted_at);
 
 -- ---------------------------------------------------------------------------
+-- Storage objects. In hosted mode files live in Neon as bytea so Vercel's
+-- read-only/ephemeral filesystem is never used for customer images.
+-- ---------------------------------------------------------------------------
+create table if not exists public.storage_objects (
+  bucket text not null,
+  name text not null,
+  bytes bytea not null,
+  content_type text not null default 'application/octet-stream',
+  is_public boolean not null default false,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  primary key (bucket, name)
+);
+
+create index if not exists idx_storage_objects_bucket_name
+  on public.storage_objects(bucket, name);
+
+-- ---------------------------------------------------------------------------
 -- Google OAuth profile trigger (kept for parity; Google sign-in is disabled
 -- locally because there is no OAuth provider)
 -- ---------------------------------------------------------------------------

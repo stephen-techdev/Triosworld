@@ -39,12 +39,22 @@ export const env = {
   ),
 };
 
+const isHosted = Boolean(env.VERCEL || env.NODE_ENV === 'production' && env.LOCAL_SUPABASE_URL);
+
 export const local = {
   root,
   storageDir: resolve(root, 'local', 'storage'),
   dataDir: resolve(root, 'local', 'data'),
   port: Number(env.LOCAL_PORT || 54321),
   supabaseUrl: env.LOCAL_SUPABASE_URL || 'http://localhost:54321',
+  // The public base used in storage URLs and redirects. On Vercel this is the
+  // real site origin, so the app talks to the gateway same-origin.
+  publicUrl: env.PUBLIC_BACKEND_URL || env.LOCAL_SUPABASE_URL || 'http://localhost:54321',
+  storageDriver: env.STORAGE_DRIVER || (isHosted ? 'neon' : 'file'),
+  allowedOrigins: String(env.ALLOWED_ORIGINS || '')
+    .split(',')
+    .map((value) => value.trim().replace(/\/+$/, ''))
+    .filter(Boolean),
   anonKey: env.LOCAL_ANON_KEY || 'local-anon-key',
   serviceKey: env.LOCAL_SERVICE_ROLE_KEY || 'local-service-role-key',
   jwtSecret: env.LOCAL_JWT_SECRET || 'local-jwt-secret',

@@ -34,4 +34,5 @@ supabase/.temp/
 local/data/
 local/storage/
 local/.build/
+local/backups/
 local/_test-*.mjs

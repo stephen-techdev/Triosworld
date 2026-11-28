@@ -133,6 +133,7 @@ try {
         public.products,
         public.addresses,
         public.profiles,
+        public.storage_objects,
         auth.refresh_tokens,
         auth.users
       cascade
@@ -182,7 +183,9 @@ try {
       meta.sourceUrl?.replace('https://', 'http://'),
     ].filter(Boolean),
   );
-  const newBase = local.supabaseUrl.replace(/\/+$/, '');
+  // In hosted mode this is the real site origin (same-origin gateway), so all
+  // imported image URLs work without Supabase Storage.
+  const newBase = (env.PUBLIC_BACKEND_URL || env.LOCAL_SUPABASE_URL || local.supabaseUrl).replace(/\/+$/, '');
 
   let rewritten = 0;
   for (const oldBase of oldBases) {

@@ -4,8 +4,10 @@ import { env } from './env.mjs';
 export const pool = new pg.Pool({
   connectionString: env.DATABASE_URL,
   ssl: { rejectUnauthorized: false },
-  max: 5,
-  idleTimeoutMillis: 30_000,
+  // Vercel creates one pool per warm instance; keeping it small avoids
+  // exhausting Neon's connection limit during a traffic burst.
+  max: env.VERCEL ? 1 : 5,
+  idleTimeoutMillis: env.VERCEL ? 1_000 : 30_000,
   connectionTimeoutMillis: 15_000,
 });
 

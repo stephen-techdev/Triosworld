@@ -8,7 +8,7 @@
 import { handleGatewayRequest } from '../local/handler.mjs';
 
 export const config = {
-  runtime: 'nodejs24.x',
+  runtime: 'nodejs',
   maxDuration: 60,
 };
 

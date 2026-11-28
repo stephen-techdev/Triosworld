@@ -609,7 +609,7 @@ function OrdersSection({ onAuthFail }: { onAuthFail: () => void }) {
 
 function TrashSection({ onAuthFail }: { onAuthFail: () => void }) {
   const loader = useCallback(() => getTrash(), []);
-  const { data, error, loading, refreshing, reload, setData } = useAdminData<AdminOrder[]>(loader, onAuthFail);
+  const { data, error, loading, refreshing, reload } = useAdminData<AdminOrder[]>(loader, onAuthFail);
 
   const [busyId, setBusyId] = useState<string | null>(null);
   const [confirmId, setConfirmId] = useState<string | null>(null);

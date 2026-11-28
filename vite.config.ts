@@ -24,6 +24,19 @@ export default defineConfig(({ mode }) => {
          * never wrong. The anon key is public by design and already ships
          * inline in the bundle; it is injected here from the same VITE_ env.
          */
+        /**
+         * In `vite dev` there is no build step, so serve a no-op boot script:
+         * index.html always requests /boot.js, and without this the browser
+         * would parse the SPA fallback HTML as JavaScript. Marking the boot
+         * done lets the storefront libs run their own SDK reads immediately.
+         */
+        configureServer(server) {
+          server.middlewares.use((req, res, next) => {
+            if ((req.url ?? '').split('?')[0] !== '/boot.js') return next();
+            res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+            res.end('window.__twBoot={done:true,ok:false,promise:null};');
+          });
+        },
         generateBundle() {
           if (!sbUrl || !sbKey) return; // no key, no boot cache
           const productsSelect = 'id,slug,name,description,care,fit,fabric,badge,price,mrp,category,colors,stock,images,is_active,bestseller,new_arrival,created_at';

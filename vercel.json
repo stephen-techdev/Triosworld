@@ -51,11 +51,11 @@
     }
   ],
   "rewrites": [
-    { "source": "/rest/v1/:path*", "destination": "/api/gateway/rest/v1/:path*" },
-    { "source": "/auth/v1/:path*", "destination": "/api/gateway/auth/v1/:path*" },
-    { "source": "/storage/v1/:path*", "destination": "/api/gateway/storage/v1/:path*" },
-    { "source": "/functions/v1/:path*", "destination": "/api/gateway/functions/v1/:path*" },
-    { "source": "/health", "destination": "/api/gateway/health" },
+    { "source": "/rest/v1/(.+)", "destination": "/api/gateway?__gateway_path=/rest/v1/$1" },
+    { "source": "/auth/v1/(.+)", "destination": "/api/gateway?__gateway_path=/auth/v1/$1" },
+    { "source": "/storage/v1/(.+)", "destination": "/api/gateway?__gateway_path=/storage/v1/$1" },
+    { "source": "/functions/v1/(.+)", "destination": "/api/gateway?__gateway_path=/functions/v1/$1" },
+    { "source": "/health", "destination": "/api/gateway?__gateway_path=/health" },
     { "source": "/((?!api/?|rest/v1/|auth/v1/|storage/v1/|functions/v1/|health$).*)", "destination": "/index.html" }
   ]
 }

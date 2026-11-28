@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom';
-import { Instagram, Facebook, Youtube, Mail, Phone, MapPin, LockKeyhole } from 'lucide-react';
+import { Camera, ThumbsUp, Play, Mail, Phone, MapPin, LockKeyhole } from 'lucide-react';
 import {
   FacebookGlyph,
   GmailGlyph,
@@ -18,12 +18,15 @@ import { useSiteContent, type SocialIconKey } from '@/lib/siteContent';
  * footer looks exactly as it always has.
  */
 
-const SOCIAL_GLYPHS: Record<SocialIconKey, typeof Instagram> = {
-  instagram: Instagram,
-  facebook: Facebook,
-  whatsapp: WhatsAppIcon as unknown as typeof Instagram,
+// lucide-react 1.x dropped the brand icons, so the monochrome fallbacks use
+// neutral glyphs. The full-colour BRAND_GLYPHS below still cover every
+// shipped channel.
+const SOCIAL_GLYPHS: Record<SocialIconKey, typeof Camera> = {
+  instagram: Camera,
+  facebook: ThumbsUp,
+  whatsapp: WhatsAppIcon as unknown as typeof Camera,
   mail: Mail,
-  youtube: Youtube,
+  youtube: Play,
 };
 
 /**
@@ -80,7 +83,7 @@ export default function Footer() {
                 // Only an unexpected icon key falls back to the monochrome
                 // lucide glyph, which keeps the lime hover.
                 const BrandGlyph = BRAND_GLYPHS[icon];
-                const Icon = SOCIAL_GLYPHS[icon] ?? Instagram;
+                const Icon = SOCIAL_GLYPHS[icon] ?? Camera;
                 return (
                   <a
                     key={`${label}-${href}`}

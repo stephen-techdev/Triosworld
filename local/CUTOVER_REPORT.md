@@ -1,6 +1,6 @@
 # Neon cutover verification
 
-Generated: 2026-11-28T04:19:10.788Z
+Generated: 2026-11-28T05:15:13.024Z
 Result: **PASS**
 
 ## Database rows
@@ -17,7 +17,7 @@ Result: **PASS**
 | orders | 13 | 13 | ok |
 | order_events | 114 | 114 | ok |
 | feedback | 0 | 0 | ok |
-| admin_actions | 326 | 326 | ok |
+| admin_actions | 327 | 327 | ok |
 | password_resets | 1 | 1 | ok |
 | auth_rate_limits | 0 | 0 | ok |
 
@@ -39,6 +39,6 @@ Result: **PASS**
 
 ## Image URLs
 
-- Public backend base: https://www.triosworld.in
+- Public backend base: http://localhost:54321
 - Products with public-backend image URLs: 8
 - Rows still containing the old Supabase URL: 0

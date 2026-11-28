@@ -35,6 +35,35 @@ function json(data: unknown, status = 200) {
   });
 }
 
+/**
+ * Remove order pictures older than the configured TTL. This is shared by the
+ * manual/cron `/cleanup` route and by every upload, so the bucket stays bounded
+ * even when the host only allows a daily cron job.
+ */
+async function cleanupExpiredOrderImages() {
+  const hours = Number(Deno.env.get("ORDER_IMAGE_TTL_HOURS") ?? "48");
+  const ttl = Number.isFinite(hours) && hours > 0 ? hours : 48;
+  const cutoff = Date.now() - ttl * 60 * 60 * 1000;
+
+  const { data: files, error: listError } = await supabase.storage
+    .from(BUCKET)
+    .list("orders", { limit: 1000 });
+  if (listError) throw new Error(listError.message);
+
+  const expired = (files ?? []).filter((f) => {
+    const created = Date.parse(f.created_at ?? f.updated_at ?? "");
+    return Number.isFinite(created) && created < cutoff;
+  });
+
+  let removed = 0;
+  for (const file of expired) {
+    const { error } = await supabase.storage.from(BUCKET).remove([`orders/${file.name}`]);
+    if (!error) removed += 1;
+  }
+
+  return { ok: true, checked: (files ?? []).length, removed, ttl_hours: ttl };
+}
+
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response(null, { status: 200, headers: corsHeaders });
 
@@ -72,7 +101,18 @@ Deno.serve(async (req: Request) => {
       if (error) return json({ error: error.message }, 500);
 
       const { data: pub } = supabase.storage.from(BUCKET).getPublicUrl(filePath);
-      return json({ ok: true, url: pub.publicUrl });
+
+      // Keep the 48-hour promise even on hosts that only allow daily cron:
+      // clean up opportunistically after each upload. Never fail the upload if
+      // housekeeping has a transient problem.
+      let cleanup: unknown = null;
+      try {
+        cleanup = await cleanupExpiredOrderImages();
+      } catch (error) {
+        console.error("order-image cleanup failed:", error);
+      }
+
+      return json({ ok: true, url: pub.publicUrl, cleanup });
     }
 
     /**
@@ -91,26 +131,8 @@ Deno.serve(async (req: Request) => {
         return json({ error: "Not allowed" }, 401);
       }
 
-      const hours = Number(Deno.env.get("ORDER_IMAGE_TTL_HOURS") ?? "48");
-      const cutoff = Date.now() - hours * 60 * 60 * 1000;
-
-      const { data: files, error: listError } = await supabase.storage
-        .from(BUCKET)
-        .list("orders", { limit: 1000 });
-      if (listError) return json({ error: listError.message }, 500);
-
-      const expired = (files ?? []).filter((f) => {
-        const created = Date.parse(f.created_at ?? f.updated_at ?? "");
-        return Number.isFinite(created) && created < cutoff;
-      });
-
-      let removed = 0;
-      for (const file of expired) {
-        const { error } = await supabase.storage.from(BUCKET).remove([`orders/${file.name}`]);
-        if (!error) removed += 1;
-      }
-
-      return json({ ok: true, checked: (files ?? []).length, removed, ttl_hours: hours });
+      const result = await cleanupExpiredOrderImages();
+      return json(result);
     }
 
     return json({ error: "Not found" }, 404);

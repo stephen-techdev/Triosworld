@@ -166,8 +166,10 @@ async function listStored(bucket, prefix) {
         order by name`,
       [bucket, pattern],
     );
+    // Supabase Storage list() returns names relative to the requested prefix.
+    // The cleanup function appends the prefix again before removing files.
     return rows.map((row) => ({
-      name: row.name,
+      name: prefix ? row.name.slice(prefix.replace(/\/+$/, '').length + 1) : row.name,
       updated_at: new Date(row.updated_at).toISOString(),
       created_at: new Date(row.created_at).toISOString(),
       last_accessed_at: new Date(row.updated_at).toISOString(),

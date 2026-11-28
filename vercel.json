@@ -56,6 +56,6 @@
     { "source": "/storage/v1/:path*", "destination": "/api/gateway/storage/v1/:path*" },
     { "source": "/functions/v1/:path*", "destination": "/api/gateway/functions/v1/:path*" },
     { "source": "/health", "destination": "/api/gateway/health" },
-    { "source": "/(.*)", "destination": "/index.html" }
+    { "source": "/((?!api/?|rest/v1/|auth/v1/|storage/v1/|functions/v1/|health$).*)", "destination": "/index.html" }
   ]
 }

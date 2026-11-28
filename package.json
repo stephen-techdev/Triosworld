@@ -26,7 +26,7 @@
     "esbuild": "^0.28.2",
     "framer-motion": "^14.14.0",
     "jspdf": "^4.2.1",
-    "lucide-react": "^0.446.0",
+    "lucide-react": "^1.80.0",
     "pg": "^8.23.1",
     "qrcode": "^1.5.4",
     "react": "^18.3.1",

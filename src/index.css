@@ -1,3 +1,6 @@
+@import 'tailwindcss';
+@config '../tailwind.config.js';
+
 /* Self-hosted variable fonts (latin subset). Serving them from origin with a
    `<link rel="preload">` in index.html removes the fonts.googleapis.com
    stylesheet from the critical path (~1.2s wasted per Lighthouse) while the
@@ -16,10 +19,6 @@
   font-display: swap;
   src: url('/fonts/inter.woff2') format('woff2');
 }
-
-@tailwind base;
-@tailwind components;
-@tailwind utilities;
 
 @layer base {
   html {
@@ -151,7 +150,34 @@
 @layer components {
   /* Shared page container — consistent gutters from small phones up to ultrawide. */
   .page-container {
-    @apply mx-auto w-full max-w-page px-4 sm:px-6 lg:px-8 2xl:max-w-[1600px] 3xl:max-w-pageWide;
+    @apply mx-auto w-full px-4;
+    max-width: 1440px;
+  }
+
+  /* Tailwind 4 does not allow responsive variants inside @apply, so keep the
+     original container gutters and breakpoints as plain media queries. */
+  @media (min-width: 640px) {
+    .page-container {
+      @apply px-6;
+    }
+  }
+
+  @media (min-width: 1024px) {
+    .page-container {
+      @apply px-8;
+    }
+  }
+
+  @media (min-width: 1536px) {
+    .page-container {
+      max-width: 1600px;
+    }
+  }
+
+  @media (min-width: 1920px) {
+    .page-container {
+      max-width: 1760px;
+    }
   }
 }
 

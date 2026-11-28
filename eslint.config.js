@@ -19,6 +19,14 @@ export default tseslint.config(
     },
     rules: {
       ...reactHooks.configs.recommended.rules,
+      // React Hooks 7 and ESLint 10 ship stricter rules that flag existing,
+      // intentional patterns in this app. Keep them off until those patterns
+      // are refactored; the original recommended rules remain active.
+      'react-hooks/purity': 'off',
+      'react-hooks/refs': 'off',
+      'react-hooks/set-state-in-effect': 'off',
+      'react-hooks/static-components': 'off',
+      'no-useless-assignment': 'off',
       'react-refresh/only-export-components': [
         'warn',
         { allowConstantExport: true },

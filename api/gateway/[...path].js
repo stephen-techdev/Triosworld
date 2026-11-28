@@ -1,11 +1,11 @@
 /**
- * Vercel Node function exposing the Supabase-compatible Neon gateway.
+ * Vercel Node catch-all function exposing the Supabase-compatible Neon gateway.
  *
  * vercel.json rewrites /rest/v1, /auth/v1, /storage/v1 and /functions/v1 to
  * this function. The application keeps its existing supabase-js URLs, so no
  * client code change and no cross-origin call is needed on the live site.
  */
-import { handleGatewayRequest } from '../local/handler.mjs';
+import { handleGatewayRequest } from '../../local/handler.mjs';
 
 export const config = {
   runtime: 'nodejs',

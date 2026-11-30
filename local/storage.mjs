@@ -48,6 +48,7 @@ const MIME = {
 const useNeon = () => local.storageDriver === 'neon';
 const useR2 = () => local.storageDriver === 'r2';
 const useKv = () => local.storageDriver === 'kv';
+const useD1 = () => local.storageDriver === 'd1';
 
 let r2ClientInstance = null;
 function r2Client() {
@@ -146,6 +147,67 @@ async function kvPutValue(key, bytes, metadata) {
   if (!res.ok) throw await kvResponseError(res, 'write');
 }
 
+// ── Cloudflare D1 ───────────────────────────────────────────────────────────
+// D1 is Cloudflare's native SQL database (SQLite). The Workers Free plan gives
+// 5 GB of storage per account with no card required (unlike R2). Blobs are stored
+// as rows; the platform caps a single row/BLOB at 2,000,000 bytes, so large
+// objects are split into chunks that are reassembled on read.
+
+const D1_MAX_BLOB_BYTES = 2_000_000;
+// D1 caps SQL statements at ~100 KB, and a BLOB is written as an X'hex' literal
+// (2 bytes → 4 chars), so blobs are inserted in small sub-chunks to stay safe.
+const D1_SQL_BLOB_CHUNK = 32 * 1024;
+
+function d1Config() {
+  const { accountId, apiToken, databaseId } = local.d1 || {};
+  if (!accountId || !apiToken || !databaseId) {
+    throw storageError(500, 'Cloudflare D1 storage is not configured', 'StorageNotConfigured');
+  }
+  return { accountId, apiToken, databaseId };
+}
+
+function d1Key(bucket, objectPath) {
+  return `${bucket}/${objectPath}`;
+}
+
+async function d1Query(sql, params = []) {
+  const { accountId, apiToken, databaseId } = d1Config();
+  const res = await fetch(
+    `https://api.cloudflare.com/client/v4/accounts/${accountId}/d1/database/${databaseId}/query`,
+    {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${apiToken}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sql, params }),
+    },
+  );
+  const text = await res.text().catch(() => '');
+  if (!res.ok) {
+    throw storageError(
+      res.status >= 400 && res.status < 600 ? res.status : 500,
+      `Cloudflare D1 query failed (${res.status}): ${text.slice(0, 240)}`,
+      'CloudflareD1Error',
+    );
+  }
+  const body = text ? JSON.parse(text) : null;
+  const first = Array.isArray(body?.result) ? body.result[0] : null;
+  if (!body?.success || !first?.success) {
+    throw storageError(
+      500,
+      `Cloudflare D1 query failed: ${JSON.stringify(body?.errors ?? body ?? {})}`.slice(0, 300),
+      'CloudflareD1Error',
+    );
+  }
+  return first;
+}
+
+function blobFrom(value) {
+  if (Buffer.isBuffer(value)) return value;
+  if (value == null) return Buffer.alloc(0);
+  if (Array.isArray(value)) return Buffer.from(value);
+  if (typeof value === 'string') return Buffer.from(value, 'base64');
+  return Buffer.from(String(value), 'base64');
+}
+
 function storageError(status, message, code = 'StorageError') {
   return new HttpError(status, { statusCode: String(status), error: code, message });
 }
@@ -181,6 +243,24 @@ async function readStored(bucket, objectPath) {
       isPublic: BUCKETS[bucket]?.public ?? false,
       createdAt: new Date(),
       updatedAt: new Date(),
+    };
+  }
+
+  if (useD1()) {
+    const key = d1Key(bucket, objectPath);
+    const { results } = await d1Query(
+      'select key, chunk, data, content_type, created_at, updated_at, size from storage_files where key = ? order by chunk',
+      [key],
+    );
+    const rows = results ?? [];
+    if (!rows.length) return null;
+    const bytes = Buffer.concat(rows.map((row) => blobFrom(row.data)));
+    return {
+      bytes,
+      contentType: rows[0].content_type,
+      isPublic: BUCKETS[bucket]?.public ?? false,
+      createdAt: new Date(rows[0].created_at),
+      updatedAt: new Date(rows[rows.length - 1].updated_at),
     };
   }
 
@@ -249,6 +329,28 @@ async function writeStored(bucket, objectPath, bytes, contentType, upsert) {
       createdAt: new Date().toISOString(),
       size: bytes.length,
     });
+    return;
+  }
+
+  if (useD1()) {
+    const key = d1Key(bucket, objectPath);
+    if (!upsert) {
+      const check = await d1Query('select key from storage_files where key = ? limit 1', [key]);
+      if ((check.results ?? [])[0]) {
+        throw storageError(409, 'The resource already exists', 'Duplicate');
+      }
+    }
+    const now = new Date().toISOString();
+    await d1Query('delete from storage_files where key = ?', [key]);
+    const subChunkCount = Math.max(1, Math.ceil(bytes.length / D1_SQL_BLOB_CHUNK));
+    for (let i = 0; i < subChunkCount; i += 1) {
+      const chunkBytes = bytes.subarray(i * D1_SQL_BLOB_CHUNK, (i + 1) * D1_SQL_BLOB_CHUNK);
+      const hex = chunkBytes.toString('hex');
+      await d1Query(
+        `insert into storage_files (key, chunk, data, content_type, created_at, updated_at, size) values (?, ?, X'${hex}', ?, ?, ?, ?)`,
+        [key, String(i), contentType, now, now, String(chunkBytes.length)],
+      );
+    }
     return;
   }
 
@@ -326,6 +428,17 @@ async function removeStored(bucket, paths) {
     }
     return paths;
   }
+  if (useD1()) {
+    const keys = paths.map((name) => d1Key(bucket, name));
+    // D1 allows at most 100 bound parameters per query.
+    for (let i = 0; i < keys.length; i += 50) {
+      const chunkKeys = keys.slice(i, i + 50);
+      const placeholders = chunkKeys.map(() => '?').join(', ');
+      await d1Query(`delete from storage_files where key in (${placeholders})`, chunkKeys);
+    }
+    return paths;
+  }
+
   if (useR2()) {
     const client = r2Client();
     const objects = paths.map((name) => ({ Key: r2Key(bucket, name) }));
@@ -398,6 +511,40 @@ async function listStored(bucket, prefix) {
       cursor = body.result_info?.cursor || '';
     } while (cursor);
 
+    return rows;
+  }
+
+  if (useD1()) {
+    const cleanPrefix = prefix ? prefix.replace(/\/+$/, '') : '';
+    const basePrefix = cleanPrefix ? `${bucket}/${cleanPrefix}/` : `${bucket}/`;
+    const pattern = cleanPrefix ? `${bucket}/${cleanPrefix}%` : `${bucket}/%`;
+    const { results } = await d1Query(
+      'select key, chunk, data, content_type, created_at, updated_at, size from storage_files where key like ? order by key, chunk',
+      [pattern],
+    );
+    const rows = [];
+    const prefixLen = basePrefix.length;
+    for (const row of results ?? []) {
+      const full = String(row.key ?? '');
+      if (!full.startsWith(basePrefix)) continue;
+      const name = full.slice(prefixLen);
+      if (!name) continue;
+      rows.push({
+        name,
+        updated_at: new Date(row.updated_at).toISOString(),
+        created_at: new Date(row.created_at).toISOString(),
+        last_accessed_at: new Date(row.updated_at).toISOString(),
+        metadata: {
+          size: Number(row.size) || 0,
+          mimetype: row.content_type,
+          cacheControl: 'max-age=3600',
+          eTag: createHash('md5').update(`${bucket}/${full}`).digest('hex'),
+          lastModified: new Date(row.updated_at).toUTCString(),
+          contentLength: Number(row.size) || 0,
+          httpStatusCode: 200,
+        },
+      });
+    }
     return rows;
   }
 

@@ -64,6 +64,13 @@ export const local = {
     apiToken: env.CF_API_TOKEN || '',
     namespaceId: env.CF_KV_NAMESPACE_ID || '',
   },
+  // Cloudflare D1. Free 5 GB storage on the Workers Free plan, no card needed
+  // (unlike R2). Objects are stored as rows (blobs) in a SQLite database.
+  d1: {
+    accountId: env.CF_ACCOUNT_ID || '',
+    apiToken: env.CF_D1_API_TOKEN || env.CF_API_TOKEN || '',
+    databaseId: env.CF_D1_DATABASE_ID || env.D1_DATABASE_ID || '',
+  },
   allowedOrigins: String(env.ALLOWED_ORIGINS || '')
     .split(',')
     .map((value) => value.trim().replace(/\/+$/, ''))

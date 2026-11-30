@@ -15,7 +15,7 @@ import { setStoreSettings } from '@/lib/storeSettings';
 import { useSiteContent } from '@/lib/siteContent';
 import { hexForColorName } from '@/lib/colors';
 import { detectColorFromImage } from '@/lib/colorDetect';
-import { prepareImage } from '@/lib/imagePrep';
+
 import ContentSection from '@/pages/admin/ContentSection';
 
 /**
@@ -2278,13 +2278,28 @@ function GalleryField({ images, onChange, max = 10, onDetectedColor }: {
       setErr(`Only ${max} photos per product — the first ${room} were taken.`);
     }
     setUploading(true);
-    setProgress({ done: 0, total: picked.length, label: 'Compressing' });
+    setProgress({ done: 0, total: picked.length, label: 'Reading' });
     try {
-      // Compress EVERY file first, in parallel. Decoding is the slow part and
-      // it is all local work, so four photos cost barely more than one — the
-      // old code did this one at a time, interleaved with a network round trip
-      // per photo, which is what made the picker feel like it never finished.
-      const prepared = await Promise.all(picked.map(f => prepareImage(f)));
+      // With 10 GB of R2 storage available, upload the original photos directly
+      // instead of browser-compressing them. This preserves full quality and
+      // avoids format/colour surprises from canvas re-encoding.
+      const prepared = await Promise.all(picked.map(async (file) => {
+        const buffer = await file.arrayBuffer();
+        const bytes = new Uint8Array(buffer);
+        let binary = '';
+        const chunk = 0x8000;
+        for (let i = 0; i < bytes.length; i += chunk) {
+          binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+        }
+        return {
+          data: btoa(binary),
+          contentType: file.type || 'image/jpeg',
+          filename: file.name || 'photo.jpg',
+          originalBytes: file.size,
+          bytes: file.size,
+          thumbData: null,
+        };
+      }));
 
       // Then upload them together. One slow photo no longer holds the rest up.
       let done = 0;

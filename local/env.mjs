@@ -51,6 +51,13 @@ export const local = {
   // real site origin, so the app talks to the gateway same-origin.
   publicUrl: env.PUBLIC_BACKEND_URL || env.LOCAL_SUPABASE_URL || 'http://localhost:54321',
   storageDriver: env.STORAGE_DRIVER || (isHosted ? 'neon' : 'file'),
+  r2: {
+    accountId: env.R2_ACCOUNT_ID || '',
+    accessKeyId: env.R2_ACCESS_KEY_ID || '',
+    secretAccessKey: env.R2_SECRET_ACCESS_KEY || '',
+    bucket: env.R2_BUCKET || '',
+    publicBaseUrl: String(env.R2_PUBLIC_BASE_URL || '').replace(/\/+$/, ''),
+  },
   allowedOrigins: String(env.ALLOWED_ORIGINS || '')
     .split(',')
     .map((value) => value.trim().replace(/\/+$/, ''))

@@ -13,6 +13,14 @@ import { mkdir, readFile, readdir, stat, unlink, writeFile } from 'node:fs/promi
 import { dirname, extname, resolve, sep } from 'node:path';
 import { query } from './db.mjs';
 import { local } from './env.mjs';
+import {
+  S3Client,
+  GetObjectCommand,
+  PutObjectCommand,
+  DeleteObjectsCommand,
+  ListObjectsV2Command,
+  HeadObjectCommand,
+} from '@aws-sdk/client-s3';
 import { HttpError, readJson, readRaw, sendJson } from './http.mjs';
 
 const BUCKETS = {
@@ -36,6 +44,36 @@ const MIME = {
 };
 
 const useNeon = () => local.storageDriver === 'neon';
+const useR2 = () => local.storageDriver === 'r2';
+
+let r2ClientInstance = null;
+function r2Client() {
+  if (r2ClientInstance) return r2ClientInstance;
+  if (!local.r2?.accountId || !local.r2?.accessKeyId || !local.r2?.secretAccessKey || !local.r2?.bucket) {
+    throw storageError(500, 'R2 storage is not configured', 'StorageNotConfigured');
+  }
+  r2ClientInstance = new S3Client({
+    region: 'auto',
+    endpoint: `https://${local.r2.accountId}.r2.cloudflarestorage.com`,
+    credentials: {
+      accessKeyId: local.r2.accessKeyId,
+      secretAccessKey: local.r2.secretAccessKey,
+    },
+  });
+  return r2ClientInstance;
+}
+
+function r2Key(bucket, objectPath) {
+  return `${bucket}/${objectPath}`;
+}
+
+async function streamToBuffer(stream) {
+  const chunks = [];
+  for await (const chunk of stream) {
+    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+  }
+  return Buffer.concat(chunks);
+}
 
 function storageError(status, message, code = 'StorageError') {
   return new HttpError(status, { statusCode: String(status), error: code, message });
@@ -63,6 +101,25 @@ function safeObjectPath(bucket, objectPath) {
 }
 
 async function readStored(bucket, objectPath) {
+  if (useR2()) {
+    const client = r2Client();
+    const key = r2Key(bucket, objectPath);
+    try {
+      const result = await client.send(new GetObjectCommand({ Bucket: local.r2.bucket, Key: key }));
+      const bytes = await streamToBuffer(result.Body);
+      return {
+        bytes,
+        contentType: result.ContentType || contentTypeFor(objectPath),
+        isPublic: BUCKETS[bucket]?.public ?? false,
+        createdAt: result.LastModified ? new Date(result.LastModified) : new Date(),
+        updatedAt: result.LastModified ? new Date(result.LastModified) : new Date(),
+      };
+    } catch (error) {
+      if (error?.name === 'NoSuchKey' || error?.$metadata?.httpStatusCode === 404) return null;
+      throw error;
+    }
+  }
+
   if (useNeon()) {
     const { rows } = await query(
       `select bytes, content_type, is_public, created_at, updated_at
@@ -99,6 +156,30 @@ async function readStored(bucket, objectPath) {
 }
 
 async function writeStored(bucket, objectPath, bytes, contentType, upsert) {
+  if (useR2()) {
+    const client = r2Client();
+    const key = r2Key(bucket, objectPath);
+    if (!upsert) {
+      try {
+        await client.send(new HeadObjectCommand({ Bucket: local.r2.bucket, Key: key }));
+        throw storageError(409, 'The resource already exists', 'Duplicate');
+      } catch (error) {
+        if (error instanceof HttpError) throw error;
+        if (error?.name !== 'NotFound' && error?.$metadata?.httpStatusCode !== 404) throw error;
+      }
+    }
+    await client.send(
+      new PutObjectCommand({
+        Bucket: local.r2.bucket,
+        Key: key,
+        Body: bytes,
+        ContentType: contentType,
+        ContentLength: bytes.length,
+      })
+    );
+    return;
+  }
+
   if (useNeon()) {
     const exists = await query(
       'select 1 from public.storage_objects where bucket = $1 and name = $2',
@@ -135,6 +216,17 @@ async function writeStored(bucket, objectPath, bytes, contentType, upsert) {
 
 async function removeStored(bucket, paths) {
   if (paths.length === 0) return paths;
+  if (useR2()) {
+    const client = r2Client();
+    const objects = paths.map((name) => ({ Key: r2Key(bucket, name) }));
+    await client.send(
+      new DeleteObjectsCommand({
+        Bucket: local.r2.bucket,
+        Delete: { Objects: objects, Quiet: true },
+      })
+    );
+    return paths;
+  }
   if (useNeon()) {
     await query(
       `delete from public.storage_objects
@@ -157,6 +249,49 @@ async function removeStored(bucket, paths) {
 }
 
 async function listStored(bucket, prefix) {
+  if (useR2()) {
+    const client = r2Client();
+    const cleanPrefix = prefix ? prefix.replace(/\/+$/, '') : '';
+    const basePrefix = cleanPrefix ? `${bucket}/${cleanPrefix}/` : `${bucket}/`;
+    const result = await client.send(
+      new ListObjectsV2Command({
+        Bucket: local.r2.bucket,
+        Prefix: basePrefix,
+      })
+    );
+
+    const rows = [];
+    for (const item of result.Contents || []) {
+      if (!item.Key || !item.Key.startsWith(basePrefix) || item.Key.endsWith('/')) continue;
+      const name = item.Key.slice(basePrefix.length);
+      if (!name) continue;
+      rows.push({
+        name: cleanPrefix ? name : item.Key.slice(`${bucket}/`.length),
+        updated_at: (item.LastModified || new Date()).toISOString(),
+        created_at: (item.LastModified || new Date()).toISOString(),
+        last_accessed_at: (item.LastModified || new Date()).toISOString(),
+        metadata: {
+          size: item.Size || 0,
+          mimetype: contentTypeFor(name),
+          cacheControl: 'max-age=3600',
+          eTag: String(item.ETag || '').replace(/"/g, ''),
+          lastModified: (item.LastModified || new Date()).toUTCString(),
+          contentLength: item.Size || 0,
+          httpStatusCode: 200,
+        },
+      });
+    }
+
+    // Keep the same relative-name behavior as the Neon/file drivers.
+    return rows.map((row) => {
+      if (!cleanPrefix) return row;
+      return {
+        ...row,
+        name: row.name,
+      };
+    });
+  }
+
   if (useNeon()) {
     const pattern = prefix ? `${prefix.replace(/\/+$/, '')}/%` : '%';
     const { rows } = await query(
@@ -223,6 +358,23 @@ async function listStored(bucket, prefix) {
 async function serveObject(req, res, bucket, objectPath, { isPublic }) {
   const config = bucketConfig(bucket);
   if (!config) throw storageError(404, 'Bucket not found', 'BucketNotFound');
+
+  // For public R2 objects, redirect to the R2 public URL so bytes are served
+  // directly by Cloudflare instead of through this Vercel function.
+  if (useR2() && (isPublic || config.public) && local.r2.publicBaseUrl) {
+    const key = `${bucket}/${objectPath}`.split('/').map((part) => encodeURIComponent(part)).join('/');
+    const location = `${local.r2.publicBaseUrl}/${key}`;
+    res.writeHead(302, {
+      Location: location,
+      'Cache-Control': config.public ? 'public, max-age=3600' : 'private, max-age=0, no-store',
+      'CDN-Cache-Control': config.public
+        ? 'public, s-maxage=86400, stale-while-revalidate=604800'
+        : 'no-store',
+    });
+    res.end();
+    return;
+  }
+
   if (!isPublic && !config.public) {
     // The private bucket is only read by the service role in production.
     const key = String(req.headers.apikey ?? '');

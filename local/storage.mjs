@@ -3,6 +3,8 @@
  *
  * file driver  -> local/storage/<bucket>/<path> (localhost testing)
  * neon driver  -> public.storage_objects bytea rows (hosted/Vercel mode)
+ * kv driver    -> Cloudflare Workers KV (card-free hosted mode)
+ * r2 driver    -> Cloudflare R2 via the S3 API (when a payment method exists)
  *
  * Vercel functions have an ephemeral/read-only filesystem, so production must
  * use the Neon driver. Both drivers expose the same subset of Storage used by
@@ -45,6 +47,7 @@ const MIME = {
 
 const useNeon = () => local.storageDriver === 'neon';
 const useR2 = () => local.storageDriver === 'r2';
+const useKv = () => local.storageDriver === 'kv';
 
 let r2ClientInstance = null;
 function r2Client() {
@@ -75,6 +78,74 @@ async function streamToBuffer(stream) {
   return Buffer.concat(chunks);
 }
 
+// ── Cloudflare Workers KV ───────────────────────────────────────────────────
+// R2 needs a payment method even on the free tier, so KV is the card-free
+// option: the same Cloudflare account, 1 GB free, and objects are served
+// same-origin through this gateway (so the CSP does not change).
+
+function kvConfig() {
+  const { accountId, apiToken, namespaceId } = local.kv || {};
+  if (!accountId || !apiToken || !namespaceId) {
+    throw storageError(500, 'Cloudflare KV storage is not configured', 'StorageNotConfigured');
+  }
+  return { accountId, apiToken, namespaceId };
+}
+
+function kvKey(bucket, objectPath) {
+  return `${bucket}/${objectPath}`;
+}
+
+function kvUrl(pathname) {
+  const { accountId, namespaceId } = kvConfig();
+  return `https://api.cloudflare.com/client/v4/accounts/${accountId}/storage/kv/namespaces/${namespaceId}${pathname}`;
+}
+
+function kvHeaders(extra = {}) {
+  const { apiToken } = kvConfig();
+  return { Authorization: `Bearer ${apiToken}`, ...extra };
+}
+
+async function kvResponseError(res, action) {
+  const text = await res.text().catch(() => '');
+  return storageError(
+    res.status >= 400 && res.status < 600 ? res.status : 500,
+    `Cloudflare KV ${action} failed (${res.status}): ${text.slice(0, 240)}`,
+    'CloudflareKVError',
+  );
+}
+
+async function kvGetValue(key) {
+  const res = await fetch(kvUrl(`/values/${encodeURIComponent(key)}`), {
+    headers: kvHeaders(),
+  });
+  if (res.status === 404) return null;
+  if (!res.ok) throw await kvResponseError(res, 'read');
+  return Buffer.from(await res.arrayBuffer());
+}
+
+async function kvExists(key) {
+  const res = await fetch(kvUrl(`/metadata/${encodeURIComponent(key)}`), {
+    headers: kvHeaders(),
+  });
+  if (res.status === 404) return false;
+  if (!res.ok) throw await kvResponseError(res, 'metadata');
+  return true;
+}
+
+async function kvPutValue(key, bytes, metadata) {
+  // KV keeps arbitrary JSON metadata (≤1 KB) next to the value. The list API
+  // returns it, which is how the order-image cleanup still sees created_at.
+  const form = new FormData();
+  if (metadata) form.set('metadata', JSON.stringify(metadata));
+  form.set('value', new Blob([bytes], { type: 'application/octet-stream' }));
+  const res = await fetch(kvUrl(`/values/${encodeURIComponent(key)}`), {
+    method: 'PUT',
+    headers: kvHeaders(),
+    body: form,
+  });
+  if (!res.ok) throw await kvResponseError(res, 'write');
+}
+
 function storageError(status, message, code = 'StorageError') {
   return new HttpError(status, { statusCode: String(status), error: code, message });
 }
@@ -101,6 +172,18 @@ function safeObjectPath(bucket, objectPath) {
 }
 
 async function readStored(bucket, objectPath) {
+  if (useKv()) {
+    const bytes = await kvGetValue(kvKey(bucket, objectPath));
+    if (!bytes) return null;
+    return {
+      bytes,
+      contentType: contentTypeFor(objectPath),
+      isPublic: BUCKETS[bucket]?.public ?? false,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    };
+  }
+
   if (useR2()) {
     const client = r2Client();
     const key = r2Key(bucket, objectPath);
@@ -156,6 +239,19 @@ async function readStored(bucket, objectPath) {
 }
 
 async function writeStored(bucket, objectPath, bytes, contentType, upsert) {
+  if (useKv()) {
+    const key = kvKey(bucket, objectPath);
+    if (!upsert && (await kvExists(key))) {
+      throw storageError(409, 'The resource already exists', 'Duplicate');
+    }
+    await kvPutValue(key, bytes, {
+      contentType,
+      createdAt: new Date().toISOString(),
+      size: bytes.length,
+    });
+    return;
+  }
+
   if (useR2()) {
     const client = r2Client();
     const key = r2Key(bucket, objectPath);
@@ -216,6 +312,20 @@ async function writeStored(bucket, objectPath, bytes, contentType, upsert) {
 
 async function removeStored(bucket, paths) {
   if (paths.length === 0) return paths;
+  if (useKv()) {
+    const keys = paths.map((name) => kvKey(bucket, name));
+    // KV bulk delete accepts up to 10,000 keys per call.
+    for (let i = 0; i < keys.length; i += 10000) {
+      const res = await fetch(kvUrl('/bulk/delete'), {
+        method: 'POST',
+        headers: kvHeaders({ 'Content-Type': 'application/json' }),
+        // The KV bulk endpoint takes a bare JSON array, not { keys: [...] }.
+        body: JSON.stringify(keys.slice(i, i + 10000)),
+      });
+      if (!res.ok) throw await kvResponseError(res, 'delete');
+    }
+    return paths;
+  }
   if (useR2()) {
     const client = r2Client();
     const objects = paths.map((name) => ({ Key: r2Key(bucket, name) }));
@@ -249,6 +359,48 @@ async function removeStored(bucket, paths) {
 }
 
 async function listStored(bucket, prefix) {
+  if (useKv()) {
+    const cleanPrefix = prefix ? prefix.replace(/\/+$/, '') : '';
+    const basePrefix = cleanPrefix ? `${bucket}/${cleanPrefix}/` : `${bucket}/`;
+    const rows = [];
+    let cursor = '';
+
+    do {
+      const params = new URLSearchParams({ prefix: basePrefix, limit: '1000' });
+      if (cursor) params.set('cursor', cursor);
+      const res = await fetch(kvUrl(`/keys?${params.toString()}`), { headers: kvHeaders() });
+      if (!res.ok) throw await kvResponseError(res, 'list');
+      const body = await res.json();
+      for (const item of body.result || []) {
+        const full = String(item.name || '');
+        if (!full.startsWith(basePrefix) || full.endsWith('/')) continue;
+        const name = full.slice(basePrefix.length);
+        if (!name) continue;
+        const meta = item.metadata && typeof item.metadata === 'object' ? item.metadata : {};
+        const createdAt = meta.createdAt || new Date().toISOString();
+        const size = Number(meta.size) > 0 ? Number(meta.size) : 0;
+        rows.push({
+          name,
+          updated_at: createdAt,
+          created_at: createdAt,
+          last_accessed_at: createdAt,
+          metadata: {
+            size,
+            mimetype: meta.contentType || contentTypeFor(name),
+            cacheControl: 'max-age=3600',
+            eTag: createHash('md5').update(`${bucket}/${full}`).digest('hex'),
+            lastModified: createdAt,
+            contentLength: size,
+            httpStatusCode: 200,
+          },
+        });
+      }
+      cursor = body.result_info?.cursor || '';
+    } while (cursor);
+
+    return rows;
+  }
+
   if (useR2()) {
     const client = r2Client();
     const cleanPrefix = prefix ? prefix.replace(/\/+$/, '') : '';

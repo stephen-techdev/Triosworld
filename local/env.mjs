@@ -58,6 +58,12 @@ export const local = {
     bucket: env.R2_BUCKET || '',
     publicBaseUrl: String(env.R2_PUBLIC_BASE_URL || '').replace(/\/+$/, ''),
   },
+  // Cloudflare Workers KV. Card-free fallback while R2 needs a payment method.
+  kv: {
+    accountId: env.CF_ACCOUNT_ID || '',
+    apiToken: env.CF_API_TOKEN || '',
+    namespaceId: env.CF_KV_NAMESPACE_ID || '',
+  },
   allowedOrigins: String(env.ALLOWED_ORIGINS || '')
     .split(',')
     .map((value) => value.trim().replace(/\/+$/, ''))

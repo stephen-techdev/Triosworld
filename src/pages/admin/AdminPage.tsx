@@ -15,6 +15,7 @@ import { setStoreSettings } from '@/lib/storeSettings';
 import { useSiteContent } from '@/lib/siteContent';
 import { hexForColorName } from '@/lib/colors';
 import { detectColorFromImage } from '@/lib/colorDetect';
+import { prepareImage } from '@/lib/imagePrep';
 
 import ContentSection from '@/pages/admin/ContentSection';
 
@@ -2212,10 +2213,10 @@ interface GalleryImage { url: string; name: string }
 /**
  * Upload + arrange product photos.
  *
- * Photos are compressed in the browser first (imagePrep), so a phone snapshot
- * uploads in about a second and the storefront serves a card-sized file rather
- * than the original. The first thumb is the card image, the second is the hover
- * image — both are labelled, and the order can be changed without re-uploading.
+ * Most photos upload as originals (up to ~3 MB, which fits the serverless
+ * request body). Larger phone photos are browser-compressed via imagePrep to
+ * that limit, so the upload still fits and stays sharp; the first thumb is the
+ * card image and the second the hover image — both labelled, order changeable.
  *
  * When a photo is added the garment's colour is read straight off it and handed
  * to `onDetectedColor`, so the colour box names the colour the operator just
@@ -2280,26 +2281,39 @@ function GalleryField({ images, onChange, max = 10, onDetectedColor }: {
     setUploading(true);
     setProgress({ done: 0, total: picked.length, label: 'Reading' });
     try {
-      // With 10 GB of R2 storage available, upload the original photos directly
-      // instead of browser-compressing them. This preserves full quality and
-      // avoids format/colour surprises from canvas re-encoding.
-      const prepared = await Promise.all(picked.map(async (file) => {
-        const buffer = await file.arrayBuffer();
-        const bytes = new Uint8Array(buffer);
-        let binary = '';
-        const chunk = 0x8000;
-        for (let i = 0; i < bytes.length; i += chunk) {
-          binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
-        }
-        return {
-          data: btoa(binary),
-          contentType: file.type || 'image/jpeg',
-          filename: file.name || 'photo.jpg',
-          originalBytes: file.size,
-          bytes: file.size,
-          thumbData: null,
-        };
-      }));
+      // Storage is now essentially free (Cloudflare Workers KV, 1 GB free, no
+      // card needed), so most photos go up as originals. Vercel serverless
+      // functions cap request bodies around 4.5 MB, and base64 inflates by ~4/3,
+      // so an original must stay under 3 MB to fit. Larger phone photos are
+      // browser-compressed to that limit; small ones go up byte-for-byte.
+      const MAX_ORIGINAL_BYTES = 3 * 1024 * 1024;
+      const prepared = await Promise.all(
+        picked.map(async (file) => {
+          if (file.size <= MAX_ORIGINAL_BYTES) {
+            const buffer = await file.arrayBuffer();
+            const bytes = new Uint8Array(buffer);
+            let binary = '';
+            const chunk = 0x8000;
+            for (let i = 0; i < bytes.length; i += chunk) {
+              binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+            }
+            return {
+              data: btoa(binary),
+              contentType: file.type || 'image/jpeg',
+              filename: file.name || 'photo.jpg',
+              originalBytes: file.size,
+              bytes: file.size,
+              thumbData: null,
+            };
+          }
+          const compressed = await prepareImage(file);
+          return {
+            ...compressed,
+            originalBytes: file.size,
+            bytes: compressed.bytes,
+          };
+        }),
+      );
 
       // Then upload them together. One slow photo no longer holds the rest up.
       let done = 0;

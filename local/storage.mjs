@@ -238,7 +238,12 @@ async function serveObject(req, res, bucket, objectPath, { isPublic }) {
   res.writeHead(200, {
     'Content-Type': stored.contentType,
     'Content-Length': stored.bytes.length,
-    'Cache-Control': config.public ? 'public, max-age=3600' : 'private, max-age=0, no-store',
+    // Keep browser caching modest, but let Vercel's edge cache hold public
+    // objects longer and serve stale bytes while a cold Neon/function request
+    // refreshes them in the background. This hides most cold-start latency.
+    'Cache-Control': config.public
+      ? 'public, max-age=3600, s-maxage=86400, stale-while-revalidate=604800'
+      : 'private, max-age=0, no-store',
     'Last-Modified': stored.updatedAt.toUTCString(),
     'Accept-Ranges': 'none',
   });

@@ -7,8 +7,10 @@ export const pool = new pg.Pool({
   // Vercel creates one pool per warm instance; keeping it small avoids
   // exhausting Neon's connection limit during a traffic burst.
   max: env.VERCEL ? 1 : 5,
-  idleTimeoutMillis: env.VERCEL ? 1_000 : 30_000,
-  connectionTimeoutMillis: 15_000,
+  // A 1s idle timeout drops the Neon connection between nearly every request,
+  // making cold starts much more frequent. Keep warm instances connected longer.
+  idleTimeoutMillis: env.VERCEL ? 30_000 : 30_000,
+  connectionTimeoutMillis: 10_000,
 });
 
 pool.on('error', (error) => {

@@ -242,8 +242,12 @@ async function serveObject(req, res, bucket, objectPath, { isPublic }) {
     // objects longer and serve stale bytes while a cold Neon/function request
     // refreshes them in the background. This hides most cold-start latency.
     'Cache-Control': config.public
-      ? 'public, max-age=3600, s-maxage=86400, stale-while-revalidate=604800'
+      ? 'public, max-age=3600'
       : 'private, max-age=0, no-store',
+    // Vercel's edge cache reads this even when it normalizes Cache-Control.
+    'CDN-Cache-Control': config.public
+      ? 'public, s-maxage=86400, stale-while-revalidate=604800'
+      : 'no-store',
     'X-Trios-Storage': 'v2',
     'Last-Modified': stored.updatedAt.toUTCString(),
     'Accept-Ranges': 'none',

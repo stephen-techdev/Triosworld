@@ -244,6 +244,7 @@ async function serveObject(req, res, bucket, objectPath, { isPublic }) {
     'Cache-Control': config.public
       ? 'public, max-age=3600, s-maxage=86400, stale-while-revalidate=604800'
       : 'private, max-age=0, no-store',
+    'X-Trios-Storage': 'v2',
     'Last-Modified': stored.updatedAt.toUTCString(),
     'Accept-Ranges': 'none',
   });

@@ -248,7 +248,6 @@ async function serveObject(req, res, bucket, objectPath, { isPublic }) {
     'CDN-Cache-Control': config.public
       ? 'public, s-maxage=86400, stale-while-revalidate=604800'
       : 'no-store',
-    'X-Trios-Storage': 'v2',
     'Last-Modified': stored.updatedAt.toUTCString(),
     'Accept-Ranges': 'none',
   });

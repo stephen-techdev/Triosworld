@@ -39,3 +39,8 @@ local/_test-*.mjs
 
 # Cloudflare Wrangler auth credentials (contains OAuth tokens from `wrangler login`)
 .wrangler/
+
+.dev.vars*
+!.dev.vars.example
+!.env.example
+.cloudflare/

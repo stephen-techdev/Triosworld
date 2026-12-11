@@ -3,25 +3,21 @@
  *
  *   node scripts/check-payment-csp.mjs
  *
- * The CSP is served from vercel.json. On 2026-10-30 a `script-src 'self'`
- * policy blocked Razorpay's checkout.js and every live order stayed pending.
- * This check runs on `npm run build` so the same regression cannot be
- * deployed silently again.
+ * The CSP is served from public/_headers. This check runs on `npm run build`
+ * so the same regression cannot be deployed silently again.
  */
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const config = JSON.parse(readFileSync(path.join(root, 'vercel.json'), 'utf8'));
+const headersFile = readFileSync(path.join(root, 'public', '_headers'), 'utf8');
 
-const globalHeaders =
-  config.headers?.find((entry) => entry.source === '/(.*)')?.headers ?? [];
-const csp = globalHeaders
-  .find((header) => header.key?.toLowerCase() === 'content-security-policy')?.value ?? '';
+const cspMatch = headersFile.match(/Content-Security-Policy:\s*(.+)/);
+const csp = cspMatch ? cspMatch[1].trim() : '';
 
 if (!csp) {
-  console.error('✖ Payment CSP guard: vercel.json has no Content-Security-Policy header.');
+  console.error('✖ Payment CSP guard: public/_headers has no Content-Security-Policy header.');
   process.exit(1);
 }
 
@@ -54,7 +50,7 @@ if (missing.length > 0) {
   for (const [directive, source] of missing) {
     console.error(`  ${directive} is missing ${source}`);
   }
-  console.error('  Fix vercel.json before deploying — see scripts/check-payment-csp.mjs.');
+  console.error('  Fix public/_headers before deploying — see scripts/check-payment-csp.mjs.');
   process.exit(1);
 }
 

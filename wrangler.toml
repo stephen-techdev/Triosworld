@@ -1,12 +1,11 @@
 # TriosWorld on Cloudflare Workers.
 #
-# The storefront (dist/) is uploaded as Workers Static Assets and the four
-# Supabase-compatible API prefixes are proxied to the Node gateway that still
-# runs on Vercel at api.triosworld.in. Custom domains are added once the
-# triosworld.in zone exists in this Cloudflare account.
+# Full backend runs in the Worker: Neon Postgres (@neondatabase/serverless),
+# Cloudinary images, Razorpay checkout. No Vercel, no Supabase, no D1, no KV.
 name = "triosworld"
 main = "worker/index.mjs"
 compatibility_date = "2026-12-01"
+compatibility_flags = ["nodejs_compat"]
 
 # workers_dev disabled — only custom domains (www.triosworld.in, triosworld.in)
 workers_dev = false
@@ -21,12 +20,15 @@ not_found_handling = "single-page-application"
 run_worker_first = true
 
 [vars]
-API_ORIGIN = "https://api.triosworld.in"
+# PUBLIC_URL is used for CORS, image fetch base, etc.
+PUBLIC_URL = "https://www.triosworld.in"
+# CLOUDINARY_CLOUD_NAME for image delivery
+CLOUDINARY_CLOUD_NAME = "leuk7ogx"
 
 [observability]
 enabled = false
 
-# Added together with the zone (see scripts/cloudflare-domain.mjs):
+# Added together with the zone:
 [[routes]]
 pattern = "www.triosworld.in"
 custom_domain = true

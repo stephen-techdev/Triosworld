@@ -17,7 +17,6 @@ import {
   type StatusResult, readPendingPayment, clearPendingPayment,
 } from '@/lib/payments';
 import { loadRazorpayCheckout } from '@/lib/razorpayCheckout';
-import { downloadReceipt } from '@/lib/receipt';
 import { refreshLiveCatalog } from '@/lib/storefrontCatalog';
 import { readWhatsAppOrder, confirmWhatsAppOrder } from '@/lib/whatsappOrders';
 
@@ -273,6 +272,10 @@ export default function PaymentSuccessPage() {
     setReceiptError(null);
     try {
       const payload = await getReceipt(orderNumber, token);
+      // jsPDF is ~400 KB. Loading it only when a paid customer actually asks
+      // for the receipt keeps it off the /order page's critical path, so the
+      // "Pay securely" page paints as soon as its small chunk arrives.
+      const { downloadReceipt } = await import('@/lib/receipt');
       downloadReceipt(payload);
     } catch (err) {
       setReceiptError(err instanceof Error ? err.message : 'Could not generate the receipt.');

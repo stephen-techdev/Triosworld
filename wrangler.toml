@@ -28,11 +28,10 @@ API_ORIGIN = "https://api.triosworld.in"
 enabled = true
 
 # Added together with the zone (see scripts/cloudflare-domain.mjs):
-#
-# [[routes]]
-# pattern = "www.triosworld.in"
-# custom_domain = true
-#
-# [[routes]]
-# pattern = "triosworld.in"
-# custom_domain = true
+[[routes]]
+pattern = "www.triosworld.in"
+custom_domain = true
+
+[[routes]]
+pattern = "triosworld.in"
+custom_domain = true

@@ -7,6 +7,7 @@ export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '') as Record<string, string>;
   const sbUrl = String(env.VITE_SUPABASE_URL ?? '').replace(/\/+$/, '');
   const sbKey = String(env.VITE_SUPABASE_ANON_KEY ?? '');
+  const cloudName = String(env.VITE_CLOUDINARY_CLOUD_NAME ?? '').trim();
 
   return {
     plugins: [
@@ -46,7 +47,7 @@ export default defineConfig(({ mode }) => {
  * Fires the two Supabase reads the shop grid waits on, in parallel with the
  * main bundle download. Consumers: src/lib/bootGate.ts + the storefront libs. */
 (function () {
-  var SB = ${JSON.stringify(sbUrl)}, K = ${JSON.stringify(sbKey)};
+  var SB = ${JSON.stringify(sbUrl)}, K = ${JSON.stringify(sbKey)}, CL = ${JSON.stringify(cloudName)};
   var h = { apikey: K, Authorization: 'Bearer ' + K, Accept: 'application/json' };
   var b = window.__twBoot = { done: false, ok: false, promise: null };
   var pUrl = SB + '/rest/v1/products?select=' + ${JSON.stringify(encoding(productsSelect))} + '&is_active=eq.true&order=' + ${JSON.stringify(encoding('created_at.desc'))};
@@ -59,17 +60,30 @@ export default defineConfig(({ mode }) => {
     /* Preload the first four card thumbnails: on the shop front door the LCP
        is one of the first four card images (the first two grid rows on
        mobile), and without this they wait for the bundle to parse and React
-       to paint before the request even starts. Same thumbnail URL mapping as
-       src/lib imgUrl.productThumb; only on shop pages, so other routes never
-       download images they will not show. */
+       to paint before the request even starts. The URL must be byte-identical
+       to the one src/lib imgUrl.productThumb hands the <img>, otherwise the
+       hint warms nothing: when a Cloudinary cloud is configured that means
+       the same fetch/transform list, otherwise the same product-images-opt
+       WebP sibling. Only on shop pages, so other routes never download
+       images they will not show. */
     try {
       var path = (location.pathname || '');
       var isShop = path === '/' || path.indexOf('/shop') === 0;
       if (isShop && rs[0] && rs[0][0] && rs[0][0].images && rs[0][0].images[0]) {
         var feeds = rs[0].slice(0, 4);
         for (var i = 0; i < feeds.length && feeds[i].images && feeds[i].images[0]; i++) {
-          var u = String(feeds[i].images[0]).replace('/storage/v1/object/public/product-images/', '/storage/v1/object/public/product-images-opt/').replace(/\\.(jpe?g|png|webp)(\\?.*)?$/i, '.webp');
-          if (u.indexOf('/product-images-opt/') === -1) continue;
+          var raw = String(feeds[i].images[0]);
+          var u = raw;
+          if (CL) {
+            if (raw.indexOf('https://res.cloudinary.com/') === 0) {
+              u = raw;
+            } else if (/\\/storage\\/v1\\/object\\/public\\//i.test(raw)) {
+              u = 'https://res.cloudinary.com/' + CL + '/image/fetch/f_auto,q_auto,w_700,c_limit,dpr_auto/' + encodeURIComponent(raw);
+            } else { continue; }
+          } else {
+            u = raw.replace('/storage/v1/object/public/product-images/', '/storage/v1/object/public/product-images-opt/').replace(/\\.(jpe?g|png|webp)(\\?.*)?$/i, '.webp');
+            if (u.indexOf('/product-images-opt/') === -1) continue;
+          }
           var l = document.createElement('link');
           l.rel = 'preload'; l.as = 'image'; l.href = u;
           /* The DOM property is fetchPriority — the all-lowercase form is a

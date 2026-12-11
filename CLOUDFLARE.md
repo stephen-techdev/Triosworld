@@ -27,6 +27,7 @@ verified server-side against Razorpay.
 | `worker/admin.mjs` | `/functions/v1/trios-admin` (login, orders, customers, products, images, settings) |
 | `public/_headers` | CSP + security headers, immutable caching for `/assets` and `/fonts` |
 | `public/_redirects` | `/cart` and `/bag` → `/checkout` |
+| `.env.production` | Committed public build values (`VITE_*`) so clean CI checkouts build correctly |
 | `vite.config.ts` | Vite build → `dist/` (must NOT include the cloudflare plugin, or `dist/` is not emitted) |
 
 ## Worker secrets (production)
@@ -57,11 +58,25 @@ custom domains (`www.triosworld.in`, `triosworld.in`).
 
 ## GitHub → Workers auto-deploy
 
-Not active yet. The repo has **zero Actions secrets**, and the workflow file
-cannot be pushed with the current git token (OAuth App without `workflow`
-scope). Two options:
+Chosen setup: **Cloudflare Workers Builds** (no GitHub Actions workflow, no
+repo secrets). Connect once in the dashboard:
 
-**A. GitHub Actions** (add via GitHub UI, then push is unnecessary):
+1. Cloudflare dashboard → **Workers & Pages** → `triosworld` → **Settings** →
+   **Builds** → **Connect** / *Connect a repository*.
+2. Authorise the Cloudflare GitHub App, pick `stephen-techdev/Triosworld`,
+   branch `main`, root directory `/`.
+3. Build command `npm run build`, deploy command `npx wrangler deploy`
+   (add an environment variable `NODE_VERSION=22` if the build image is older).
+4. Save. Every push to `main` now builds `dist/` and deploys automatically.
+
+`.env.production` is committed with the public `VITE_*` values, so a clean
+checkout builds the same bundle as local. Secrets stay in the Worker.
+
+<details>
+<summary>Alternative: GitHub Actions workflow</summary>
+
+Requires two repo secrets and a workflow file (the current git token has no
+`workflow` scope, so this cannot be pushed from the CLI).
 
 1. Repo → Settings → Secrets and variables → Actions → New repository secret:
    - `CF_API_TOKEN` — Cloudflare API token with *Workers Scripts: Edit*.
@@ -91,10 +106,7 @@ jobs:
           apiToken: ${{ secrets.CF_API_TOKEN }}
           accountId: ${{ secrets.CF_ACCOUNT_ID }}
 ```
-
-**B. Cloudflare Workers Builds** (no workflow file): Cloudflare dashboard →
-Workers → `triosworld` → Settings → Builds → connect the GitHub repo, build
-command `npm run build`, deploy command `npx wrangler deploy`, branch `main`.
+</details>
 
 ## Verify
 

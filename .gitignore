@@ -22,9 +22,10 @@ supabase/.temp/
 *.sln
 *.sw?
 .env
-
 .vercel
 .env*
+# Public, commit-safe build values for CI (anon key is public by design).
+!.env.production
 
 # Local audit screenshots
 /*.png

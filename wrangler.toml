@@ -8,9 +8,8 @@ name = "triosworld"
 main = "worker/index.mjs"
 compatibility_date = "2026-12-01"
 
-# A stable preview host for pre-DNS testing:
-#   https://triosworld.triosworld.workers.dev
-workers_dev = true
+# workers_dev disabled — only custom domains (www.triosworld.in, triosworld.in)
+workers_dev = false
 
 [assets]
 directory = "./dist"

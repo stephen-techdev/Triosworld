@@ -1,0 +1,38 @@
+# TriosWorld on Cloudflare Workers.
+#
+# The storefront (dist/) is uploaded as Workers Static Assets and the four
+# Supabase-compatible API prefixes are proxied to the Node gateway that still
+# runs on Vercel at api.triosworld.in. Custom domains are added once the
+# triosworld.in zone exists in this Cloudflare account.
+name = "triosworld"
+main = "worker/index.mjs"
+compatibility_date = "2026-12-01"
+
+# A stable preview host for pre-DNS testing:
+#   https://triosworld.triosworld.workers.dev
+workers_dev = true
+
+[assets]
+directory = "./dist"
+binding = "ASSETS"
+not_found_handling = "single-page-application"
+
+# The worker owns every request so it can canonicalise the apex host and see
+# API traffic. Static files are still served by the Assets layer below.
+run_worker_first = true
+
+[vars]
+API_ORIGIN = "https://api.triosworld.in"
+
+[observability]
+enabled = true
+
+# Added together with the zone (see scripts/cloudflare-domain.mjs):
+#
+# [[routes]]
+# pattern = "www.triosworld.in"
+# custom_domain = true
+#
+# [[routes]]
+# pattern = "triosworld.in"
+# custom_domain = true

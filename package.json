@@ -10,6 +10,7 @@
     "neon:export": "node scripts/export-supabase.mjs",
     "neon:import": "node scripts/import-neon.mjs",
     "build": "vite build",
+    "deploy:worker": "npm run build && npx wrangler deploy",
     "prebuild": "node scripts/check-payment-csp.mjs && node scripts/check-functions.mjs && node scripts/prebuild-functions.mjs",
     "lint": "eslint .",
     "preview": "vite preview",

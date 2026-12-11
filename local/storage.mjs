@@ -689,15 +689,15 @@ async function serveObject(req, res, bucket, objectPath, { isPublic }) {
   res.writeHead(200, {
     'Content-Type': stored.contentType,
     'Content-Length': stored.bytes.length,
-    // Keep browser caching modest, but let Vercel's edge cache hold public
-    // objects longer and serve stale bytes while a cold Neon/function request
-    // refreshes them in the background. This hides most cold-start latency.
+    // Public product thumbnails are immutable (content-addressed uploads), so
+    // browsers can keep them for 30 days and never re-fetch on repeat visits.
+    // The CDN edge holds them longer and serves stale while revalidating,
+    // which hides the Vercel cold start on the first hit after expiry.
     'Cache-Control': config.public
-      ? 'public, max-age=3600'
+      ? 'public, max-age=2592000, immutable'
       : 'private, max-age=0, no-store',
-    // Vercel's edge cache reads this even when it normalizes Cache-Control.
     'CDN-Cache-Control': config.public
-      ? 'public, s-maxage=86400, stale-while-revalidate=604800'
+      ? 'public, s-maxage=604800, stale-while-revalidate=604800'
       : 'no-store',
     'Last-Modified': stored.updatedAt.toUTCString(),
     'Accept-Ranges': 'none',

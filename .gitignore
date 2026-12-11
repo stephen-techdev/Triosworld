@@ -36,3 +36,6 @@ local/storage/
 local/.build/
 local/backups/
 local/_test-*.mjs
+
+# Cloudflare Wrangler auth credentials (contains OAuth tokens from `wrangler login`)
+.wrangler/

@@ -8,7 +8,7 @@ import { liveProduct, liveRelated, useLiveCatalog } from '@/lib/storefrontCatalo
 import { freeShippingLabel, useStoreSettings } from '@/lib/storeSettings';
 import { useStore } from '@/store/StoreContext';
 import { MAX_UNITS_PER_LINE } from '@/lib/stock';
-import { productThumb, thumbFallback } from '@/lib/imgUrl';
+import { productImage, thumbFallback } from '@/lib/imgUrl';
 import { useSiteContent } from '@/lib/siteContent';
 import { ProductCardMotion } from '@/components/ProductCard';
 import SEO, { productJsonLd, breadcrumbJsonLd } from '@/components/SEO';
@@ -378,7 +378,7 @@ export default function ProductPage() {
             {viewerImages.map((img, i) => (
               <button key={img + i} onClick={() => selectImage(i)}
                 className={`shrink-0 w-20 h-24 rounded overflow-hidden border-2 transition ${imageIdx === i ? 'border-ink' : 'border-transparent hover:border-ink/30'}`}>
-                <img src={productThumb(img)} data-original-src={img} onError={thumbFallback} alt={`${product.name} ${i + 1}`} className="w-full h-full object-cover" loading={i === 0 ? 'eager' : 'lazy'} decoding="async" />
+                <img src={productImage(img, 160)} data-original-src={img} onError={thumbFallback} alt={`${product.name} ${i + 1}`} className="w-full h-full object-cover" loading={i === 0 ? 'eager' : 'lazy'} decoding="async" />
               </button>
             ))}
           </div>
@@ -395,10 +395,13 @@ export default function ProductPage() {
                 {viewerImages.map((img, i) => (
                   <div key={img + i} className="relative w-full shrink-0 snap-center aspect-[3/4]">
                     <img
-                      src={img}
+                      src={productImage(img, 800)}
+                      data-original-src={img}
+                      onError={thumbFallback}
                       alt={`${product.name} ${i + 1}`}
                       className="w-full h-full object-cover"
                       loading={i === 0 ? 'eager' : 'lazy'}
+                      decoding="async"
                     />
                     {imageSoldOut(img) && outOfStockOverlay()}
                   </div>
@@ -416,7 +419,9 @@ export default function ProductPage() {
             <AnimatePresence mode="wait">
               <motion.img
                 key={`${colorIdx}-${imageIdx}`}
-                src={viewerImages[imageIdx] ?? variant.images[0]}
+                src={productImage(viewerImages[imageIdx] ?? variant.images[0], 1200) ?? (viewerImages[imageIdx] ?? variant.images[0])}
+                data-original-src={viewerImages[imageIdx] ?? variant.images[0]}
+                onError={thumbFallback}
                 alt={product.name}
                 initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.25 }}
                 className="absolute inset-0 w-full h-full object-cover cursor-zoom-in"
@@ -776,7 +781,9 @@ export default function ProductPage() {
               }}
             >
               <img
-                src={viewerImages[viewerIdx]}
+                src={productImage(viewerImages[viewerIdx], 1800)}
+                data-original-src={viewerImages[viewerIdx]}
+                onError={thumbFallback}
                 alt={`${product.name} photo ${viewerIdx + 1}`}
                 // Full-size, top priority: this is the image the customer asked
                 // to study, so it must not wait behind anything else.
@@ -821,7 +828,7 @@ export default function ProductPage() {
                       aria-label={`Show photo ${i + 1}`}
                       className={`shrink-0 w-12 h-14 rounded overflow-hidden border-2 transition ${i === viewerIdx ? 'border-lime' : 'border-ivory/20'}`}
                     >
-                      <img src={img} alt="" className="w-full h-full object-cover" loading="lazy" />
+                      <img src={productImage(img, 200)} data-original-src={img} onError={thumbFallback} alt="" className="w-full h-full object-cover" loading="lazy" />
                     </button>
                   ))}
                 </div>

@@ -23,9 +23,18 @@
  *      reason, the original bytes go up unchanged. A slow upload beats a
  *      rejected photo.
  */
+import { cloudinaryEnabled } from '@/lib/imgUrl';
 
 /** Longest edge the stored image keeps. Comfortably above the PDP hero size. */
 export const MAX_IMAGE_EDGE = 1600;
+
+/**
+ * A 700px companion is only useful when the deployment stores photos in the
+ * D1 gateway (which has no resizing). With Cloudinary the CDN derives every
+ * width from the one upload, so encoding a second copy just doubles the
+ * operator's wait and wastes credit.
+ */
+const NEEDS_THUMB = !cloudinaryEnabled;
 
 /** Anything already smaller than this is passed through untouched. */
 const SKIP_UNDER_BYTES = 220 * 1024;
@@ -45,9 +54,11 @@ export interface PreparedImage {
   /** Size in bytes after preparation. */
   bytes: number;
   /**
-   * Optional compact variant (700px WebP) for storefront card slots. Uploaded
-   * alongside the display image into `product-images-opt` under the same
-   * path; null when the browser could not produce one.
+   * Optional compact variant (700px WebP) for storefront card slots. Only
+   * produced when the deployment stores photos in the D1 gateway: it is
+   * uploaded into `product-images-opt` under the same path, which is what
+   * `productThumb()` maps a card to. Null with Cloudinary (the CDN resizes)
+   * or when the browser could not produce one.
    */
   thumbData: string | null;
 }
@@ -195,7 +206,7 @@ export async function prepareImage(file: File): Promise<PreparedImage> {
       const ext = done.contentType === 'image/jpeg' ? 'jpg' : done.contentType.split('/')[1];
       // Only keep the re-encode when it is genuinely smaller.
       if (data.length * 0.75 < originalBytes) {
-        const thumb = await thumbEncode(file);
+        const thumb = NEEDS_THUMB ? await thumbEncode(file) : null;
         return {
           data,
           contentType: done.contentType,

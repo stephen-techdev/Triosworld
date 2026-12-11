@@ -59,6 +59,94 @@ function json(data: unknown, status = 200) {
   });
 }
 
+// ── Cloudinary product photos ────────────────────────────────────────────────
+// New product photos are stored on Cloudinary and read from its CDN, which
+// removes a Vercel invocation + D1 read from every card view (see
+// local/cloudinary.mjs). The gateway signs the upload server-side, so the API
+// secret never reaches a browser. When Cloudinary is not configured the call
+// answers 501 and this function falls back to the D1 storage gateway, so a
+// deployment without credentials still works exactly as before.
+
+interface CloudinaryUpload {
+  ok: true;
+  url: string;
+  publicId: string;
+  width?: number;
+  height?: number;
+  bytes?: number;
+  format?: string;
+}
+
+async function uploadToCloudinary(
+  bytes: Uint8Array,
+  contentType: string,
+  key: string,
+): Promise<CloudinaryUpload | null> {
+  try {
+    const res = await fetch(`${supabaseUrl}/storage/v1/cloudinary/upload`, {
+      method: "POST",
+      headers: {
+        apikey: serviceRoleKey,
+        Authorization: `Bearer ${serviceRoleKey}`,
+        "Content-Type": contentType,
+        "X-Object-Key": key,
+      },
+      body: bytes,
+    });
+    if (!res.ok) return null;
+    const body = (await res.json().catch(() => null)) as CloudinaryUpload | null;
+    if (!body?.ok || typeof body.url !== "string") return null;
+    return body;
+  } catch {
+    return null;
+  }
+}
+
+async function deleteCloudinaryImages(publicIds: string[]): Promise<number> {
+  if (publicIds.length === 0) return 0;
+  try {
+    const res = await fetch(`${supabaseUrl}/storage/v1/cloudinary/delete`, {
+      method: "POST",
+      headers: {
+        apikey: serviceRoleKey,
+        Authorization: `Bearer ${serviceRoleKey}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ publicIds }),
+    });
+    if (!res.ok) return 0;
+    const body = await res.json().catch(() => null);
+    const results = Array.isArray(body?.results) ? body.results : [];
+    return results.filter((r: { result?: string }) => r?.result === "ok").length;
+  } catch {
+    return 0;
+  }
+}
+
+/**
+ * Public id behind one of our Cloudinary delivery URLs, or null.
+ *   https://res.cloudinary.com/<cloud>/image/upload/v17/triosworld/product-images/x.webp
+ *     -> triosworld/product-images/x
+ * A transformed URL (`f_auto,q_auto,w_700/v17/...`) resolves to the same id.
+ */
+function cloudinaryIdFromUrl(url: string): string | null {
+  try {
+    const u = new URL(url);
+    if (u.hostname !== "res.cloudinary.com") return null;
+    const marker = "/image/upload/";
+    const at = u.pathname.indexOf(marker);
+    if (at === -1) return null;
+    let rest = u.pathname.slice(at + marker.length);
+    const versioned = rest.match(/^(?:.+\/)?v\d+\/(.+)$/);
+    if (versioned) rest = versioned[1];
+    else if (rest.includes(",")) return null;
+    rest = rest.replace(/\.[a-z0-9]+$/i, "");
+    return rest || null;
+  } catch {
+    return null;
+  }
+}
+
 function b64url(input: string): string {
   return btoa(input).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
@@ -963,6 +1051,29 @@ Deno.serve(async (req: Request) => {
       const safeBase = slugify(filename.replace(/\.[^.]+$/, "")).slice(0, 40) || "image";
       const key = `${stamp}/${crypto.randomUUID()}-${safeBase}.${ext}`;
 
+      // Prefer Cloudinary: one origin upload, then every storefront width is a
+      // CDN hit. No thumb variant is needed there (Cloudinary resizes on
+      // demand), which also halves the request the operator waits on.
+      const cloud = await uploadToCloudinary(bytes, contentType, key);
+      if (cloud) {
+        await audit(session.email, "image.upload", "cloudinary", cloud.publicId, {
+          filename,
+          bytes: bytes.length,
+          width: cloud.width ?? null,
+          height: cloud.height ?? null,
+        });
+
+        return json({
+          ok: true,
+          path: cloud.publicId,
+          url: cloud.url,
+          thumb: null,
+          storage: "cloudinary",
+          width: cloud.width ?? null,
+          height: cloud.height ?? null,
+        });
+      }
+
       const { error: upErr } = await supabase.storage
         .from("product-images")
         .upload(key, bytes, { contentType, upsert: false });
@@ -999,15 +1110,25 @@ Deno.serve(async (req: Request) => {
     if (path === "/image-delete" && req.method === "POST") {
       const body = await req.json().catch(() => ({}));
       const path_ = String(body.path ?? "");
-      // Only ever touch our own bucket, and never accept a traversal.
-      if (!path_.startsWith("product-images/") || path_.includes("..")) {
-        return json({ error: "Invalid image path" }, 400);
+      if (!path_) return json({ error: "path is required" }, 400);
+      // Never accept a traversal, whatever store the path points at.
+      if (path_.includes("..")) return json({ error: "Invalid image path" }, 400);
+
+      // D1 storage keys look like `product-images/2026-10-18/x.png`; Cloudinary
+      // public ids look like `triosworld/product-images/2026-10-18/x`. Only
+      // those two shapes are legal, and the gateway rejects anything outside
+      // its own folder.
+      if (path_.startsWith("product-images/")) {
+        const key = path_.replace(/^product-images\//, "");
+        const { error } = await supabase.storage.from("product-images").remove([key]);
+        if (error) return json({ error: error.message }, 500);
+        await audit(session.email, "image.delete", "storage", key, {});
+        return json({ ok: true });
       }
-      const key = path_.replace(/^product-images\//, "");
-      const { error } = await supabase.storage.from("product-images").remove([key]);
-      if (error) return json({ error: error.message }, 500);
-      await audit(session.email, "image.delete", "storage", key, {});
-      return json({ ok: true });
+
+      const removed = await deleteCloudinaryImages([path_]);
+      await audit(session.email, "image.delete", "cloudinary", path_, { removed });
+      return json({ ok: true, removed });
     }
 
     // ==================== PRODUCT CREATE ====================
@@ -1149,16 +1270,22 @@ function storageKeyFromUrl(url: string): string | null {
       if (error) return json({ error: error.message }, 500);
 
       // Tidy up its uploads. Storage refuses direct SQL deletes, so best-effort.
+      // Photos may live in either store: rows uploaded before the Cloudinary
+      // switch point at the D1 gateway, newer ones at Cloudinary's CDN.
       const images = Array.isArray(row.images) ? (row.images as unknown[]).map(String) : [];
       const keys = Array.from(new Set(images.map(storageKeyFromUrl).filter((k): k is string => !!k)));
       if (keys.length) {
         await supabase.storage.from("product-images").remove(keys).catch(() => undefined);
       }
+      const cloudIds = Array.from(new Set(images.map(cloudinaryIdFromUrl).filter((k): k is string => !!k)));
+      if (cloudIds.length) {
+        await deleteCloudinaryImages(cloudIds);
+      }
 
       await audit(session.email, "product.delete", "product", productId, {
         name: row.name,
         slug: row.slug,
-        images_removed: keys.length,
+        images_removed: keys.length + cloudIds.length,
       });
 
       return json({ ok: true, mode: "deleted", id: productId, slug: row.slug });

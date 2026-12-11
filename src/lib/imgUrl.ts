@@ -3,14 +3,19 @@
  *
  * Two delivery paths:
  *
- *  1. Cloudinary fetch mode (preferred). When VITE_CLOUDINARY_CLOUD_NAME is
- *     set, any public gateway upload is rewritten to
- *         https://res.cloudinary.com/<cloud>/image/fetch/f_auto,q_auto,w_…/<src>
- *     Cloudinary pulls the original once, then serves an AVIF/WebP variant of
- *     the exact width from its global CDN. That removes the Vercel function →
- *     D1 hop from every storefront image, and the browser downloads tens of
- *     KB instead of a 2400px original. No storage migration is needed: the
- *     source URLs already in Neon keep working.
+ *  1. Cloudinary (preferred). Photos uploaded through the admin dashboard are
+ *     stored on Cloudinary itself (`…/image/upload/v…/<public id>`), so those
+ *     URLs only need a width transform inserted. Everything older lives at
+ *     `/storage/v1/object/public/…`, which is delivered through Cloudinary's
+ *     fetch mode: any width is produced from the original already in Neon/D1,
+ *     with no storage migration.
+ *
+ *       upload:  https://res.cloudinary.com/<cloud>/image/upload/[t/v123/]<id>
+ *       fetch:   https://res.cloudinary.com/<cloud>/image/fetch/f_auto,…,w_…/<src>
+ *
+ *     Either way the browser downloads an AVIF/WebP variant of the exact width
+ *     from Cloudinary's CDN instead of a 2400px original through a Vercel
+ *     function.
  *
  *  2. Legacy same-origin delivery. Without a Cloudinary cloud the helpers
  *     fall back to the existing behaviour: a 700px WebP sibling in
@@ -22,6 +27,7 @@
 
 const CLOUD_NAME = String(import.meta.env.VITE_CLOUDINARY_CLOUD_NAME ?? '').trim();
 const CLOUDINARY_HOST = 'https://res.cloudinary.com';
+const CLOUDINARY_UPLOAD = `${CLOUDINARY_HOST}/${CLOUD_NAME}/image/upload/`;
 
 /** Public objects served by the Neon/D1 storage gateway. */
 const STORAGE_PUBLIC = /\/storage\/v1\/object\/public\//i;
@@ -32,6 +38,11 @@ export const cloudinaryEnabled = Boolean(CLOUD_NAME);
 /** Is this one of our own public storage uploads? */
 export function isStorageImage(url: string | undefined): boolean {
   return Boolean(url && STORAGE_PUBLIC.test(url));
+}
+
+/** Is this a photo the dashboard uploaded to Cloudinary? */
+export function isCloudinaryUpload(url: string | undefined): boolean {
+  return Boolean(CLOUD_NAME && url && url.startsWith(CLOUDINARY_UPLOAD));
 }
 
 export interface CloudinaryOptions {
@@ -72,8 +83,36 @@ export function cloudinaryImage(
   return `${CLOUDINARY_HOST}/${CLOUD_NAME}/image/fetch/${transform.join(',')}/${encodeURIComponent(url)}`;
 }
 
+/**
+ * Insert a delivery transform into a Cloudinary *upload* URL.
+ *
+ * Only the `<prefix>v1234/<public id>` shape is rewritten. A URL that already
+ * carries a transform is returned untouched, so calling this twice can never
+ * stack two width transforms into one URL.
+ */
+export function cloudinaryUploadImage(
+  url: string | undefined,
+  { width, height, crop = 'c_limit', quality = 'auto' }: CloudinaryOptions = {},
+): string | undefined {
+  if (!url || !isCloudinaryUpload(url)) return url;
+
+  const match = url.match(/^(https:\/\/res\.cloudinary\.com\/[^/]+\/image\/upload\/)(v\d+\/.+)$/);
+  if (!match) return url;
+
+  const transform = ['f_auto', `q_${quality}`];
+  if (width) transform.push(`w_${Math.round(width)}`);
+  if (height) transform.push(`h_${Math.round(height)}`);
+  transform.push(crop, 'dpr_auto');
+
+  return `${match[1]}${transform.join(',')}/${match[2]}`;
+}
+
 export function sizedImage(url: string | undefined, width: number): string | undefined {
   if (!url) return url;
+
+  // Dashboard uploads: Cloudinary already holds the original, so the width is a
+  // path transform rather than a fetch round trip.
+  if (isCloudinaryUpload(url)) return cloudinaryUploadImage(url, { width });
 
   // Our own uploads: let Cloudinary resize and re-encode them.
   if (CLOUD_NAME && isStorageImage(url)) return cloudinaryImage(url, { width });
@@ -118,6 +157,7 @@ export function imageSrcSet(url: string | undefined, widths: number[]): string |
 export function productImage(url: string | undefined, width = 700): string | undefined {
   if (!url) return url;
 
+  if (isCloudinaryUpload(url)) return cloudinaryUploadImage(url, { width });
   if (CLOUD_NAME && isStorageImage(url)) return cloudinaryImage(url, { width });
 
   const m = url.match(/^(https?:\/\/[^/]+)\/storage\/v1\/object\/public\/product-images\/(.+)$/);

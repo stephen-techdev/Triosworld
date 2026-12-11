@@ -71,6 +71,16 @@ export const local = {
     apiToken: env.CF_D1_API_TOKEN || env.CF_API_TOKEN || '',
     databaseId: env.CF_D1_DATABASE_ID || env.D1_DATABASE_ID || '',
   },
+  // Cloudinary holds product photography and serves it from its own CDN.
+  // Uploads are signed server-side (see local/cloudinary.mjs), so the secret
+  // stays in the deployment environment. The cloud name is shared with the
+  // browser build through VITE_CLOUDINARY_CLOUD_NAME.
+  cloudinary: {
+    cloudName: env.CLOUDINARY_CLOUD_NAME || env.VITE_CLOUDINARY_CLOUD_NAME || '',
+    apiKey: env.CLOUDINARY_API_KEY || '',
+    apiSecret: env.CLOUDINARY_API_SECRET || '',
+    folder: env.CLOUDINARY_UPLOAD_FOLDER || 'triosworld/product-images',
+  },
   allowedOrigins: String(env.ALLOWED_ORIGINS || '')
     .split(',')
     .map((value) => value.trim().replace(/\/+$/, ''))

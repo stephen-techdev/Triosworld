@@ -15,6 +15,7 @@ import { mkdir, readFile, readdir, stat, unlink, writeFile } from 'node:fs/promi
 import { dirname, extname, resolve, sep } from 'node:path';
 import { query } from './db.mjs';
 import { local } from './env.mjs';
+import { handleCloudinary } from './cloudinary.mjs';
 import {
   S3Client,
   GetObjectCommand,
@@ -765,6 +766,13 @@ async function listObjects(req, res, bucket) {
 
 export async function handleStorage(req, res, url) {
   try {
+    // Cloudinary upload/delete endpoints share the /storage/v1 prefix so the
+    // storefront keeps one origin for everything backend-related.
+    if (url.pathname.startsWith('/storage/v1/cloudinary')) {
+      await handleCloudinary(req, res, url);
+      return;
+    }
+
     const path = url.pathname.replace(/^\/storage\/v1\/object\/?/, '');
     const parts = path.split('/').filter(Boolean);
 

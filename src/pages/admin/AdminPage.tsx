@@ -15,6 +15,7 @@ import { setStoreSettings } from '@/lib/storeSettings';
 import { useSiteContent } from '@/lib/siteContent';
 import { hexForColorName } from '@/lib/colors';
 import { detectColorFromImage } from '@/lib/colorDetect';
+import { sizedImage } from '@/lib/imgUrl';
 import { prepareImage } from '@/lib/imagePrep';
 
 import ContentSection from '@/pages/admin/ContentSection';
@@ -2373,7 +2374,7 @@ function GalleryField({ images, onChange, max = 10, onDetectedColor }: {
         <div className="flex flex-wrap gap-2 mt-2">
           {images.map((img, i) => (
             <div key={`${img.url}-${i}`} className="relative group">
-              <img src={img.url} alt={img.name}
+              <img src={sizedImage(img.url, 200) ?? img.url} alt={img.name}
                 className={`w-20 h-24 object-cover object-top rounded-lg border bg-stone/40 ${i === 0 ? 'border-ink' : 'border-ink/10'}`} />
               <span className="absolute bottom-1 left-1 text-[8px] uppercase tracking-wide bg-ink/85 text-ivory rounded-full px-1.5 py-0.5 leading-none">
                 {i === 0 ? 'main' : i === 1 ? 'hover' : `#${i + 1}`}

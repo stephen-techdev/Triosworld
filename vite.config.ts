@@ -75,7 +75,14 @@ export default defineConfig(({ mode }) => {
           var raw = String(feeds[i].images[0]);
           var u = raw;
           if (CL) {
-            if (raw.indexOf('https://res.cloudinary.com/') === 0) {
+            var uploadPrefix = 'https://res.cloudinary.com/' + CL + '/image/upload/';
+            if (raw.indexOf(uploadPrefix) === 0) {
+              /* Dashboard uploads are already on Cloudinary: a width transform
+                 is a path segment, so this stays the same URL the <img> uses
+                 once imgUrl.cloudinaryUploadImage runs. */
+              var parts = raw.match(/^(https:\\/\\/res\\.cloudinary\\.com\\/[^/]+\\/image\\/upload\\/)(v\\d+\\/.+)$/);
+              u = parts ? parts[1] + 'f_auto,q_auto,w_700,c_limit,dpr_auto/' + parts[2] : raw;
+            } else if (raw.indexOf('https://res.cloudinary.com/') === 0) {
               u = raw;
             } else if (/\\/storage\\/v1\\/object\\/public\\//i.test(raw)) {
               u = 'https://res.cloudinary.com/' + CL + '/image/fetch/f_auto,q_auto,w_700,c_limit,dpr_auto/' + encodeURIComponent(raw);

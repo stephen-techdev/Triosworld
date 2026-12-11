@@ -6,6 +6,7 @@
  * identical logic.
  */
 import { handleAuth } from './auth.mjs';
+import { cloudinaryReady } from './cloudinary.mjs';
 import { local } from './env.mjs';
 import { handleFunction } from './functions.mjs';
 import { applyCors, sendJson } from './http.mjs';
@@ -44,6 +45,8 @@ export async function handleGatewayRequest(req, res) {
       service: 'triosworld-gateway',
       database: 'neon',
       functions: 'node',
+      storage: local.storageDriver,
+      cloudinary: cloudinaryReady(),
       publicUrl: local.publicUrl,
     });
     return;

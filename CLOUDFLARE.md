@@ -1,93 +1,118 @@
-# Hosting on Cloudflare Workers
+# TriosWorld on Cloudflare Workers
 
-The storefront is built with Vite and uploaded to Cloudflare Workers Static
-Assets by the `triosworld` worker. The Supabase-compatible API
-(`/rest/v1`, `/auth/v1`, `/storage/v1`, `/functions/v1`) is streamed from that
-same worker to the Node gateway that still runs on Vercel at
-`https://api.triosworld.in`.
+Everything runs in one Worker at `www.triosworld.in`. There is no Vercel,
+Supabase, D1 or KV at runtime.
 
 ```
-browser ──▶ www.triosworld.in ──▶ Worker
-                                  ├─ static: dist/ (Workers Assets)
-                                  └─ API:    api.triosworld.in (Vercel → Neon/D1)
+browser → www.triosworld.in → Worker "triosworld"
+                               ├─ static: dist/ (Workers Assets)
+                               └─ API: /rest/v1, /auth/v1, /storage/v1, /functions/v1
+                                        ├─ Neon Postgres (orders, auth, products, storage)
+                                        ├─ Cloudinary (image upload/CDN)
+                                        └─ Razorpay (live payments + webhook)
 ```
 
-`api.triosworld.in` is an internal origin only. Browsers never load it, so the
-checkout origin, cookies and CSP all stay on `www`.
+`worker/index.mjs` serves the Supabase-compatible gateway itself. Auth is
+mobile + password (bcrypt in `public.profiles`), storage falls back to Neon
+`public.storage_objects` when Cloudinary is unavailable, and payments are
+verified server-side against Razorpay.
 
 ## Files
 
 | File | Purpose |
 | --- | --- |
-| `wrangler.toml` | Worker name, assets directory, API origin |
-| `worker/index.mjs` | Apex→www redirect, API proxy, static asset fallback |
+| `wrangler.toml` | Worker name, `main`, assets dir, vars, custom domains |
+| `worker/index.mjs` | Entry: apex→www redirect, CORS, gateway routing, assets |
+| `worker/payments.mjs` | `/functions/v1/trios-pay` (create, status, track, webhook, receipt) |
+| `worker/admin.mjs` | `/functions/v1/trios-admin` (login, orders, customers, products, images, settings) |
 | `public/_headers` | CSP + security headers, immutable caching for `/assets` and `/fonts` |
 | `public/_redirects` | `/cart` and `/bag` → `/checkout` |
-| `.env.production.local` | Local build values (gitignored, public values only) |
+| `vite.config.ts` | Vite build → `dist/` (must NOT include the cloudflare plugin, or `dist/` is not emitted) |
+
+## Worker secrets (production)
+
+Set with `npx wrangler secret put <NAME>`. Current required list:
+
+| Secret | Used by |
+| --- | --- |
+| `DATABASE_URL` | Neon pooled connection string |
+| `JWT_SECRET` | HS256 user tokens (`LOCAL_JWT_SECRET` value) |
+| `ADMIN_SESSION_SECRET` | Admin session tokens |
+| `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET` | Checkout order creation + signature verify |
+| `RAZORPAY_WEBHOOK_SECRET` | `/trios-pay/webhook` signature |
+| `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` | Signed uploads / deletes |
+
+`PUBLIC_URL` and `CLOUDINARY_CLOUD_NAME` (`leuk7ogx`) are plain `[vars]` in
+`wrangler.toml`.
 
 ## Deploy
 
 ```powershell
-npm run build
-npx wrangler deploy
+npm run build          # emits dist/
+npx wrangler deploy    # uploads assets + worker
 ```
 
-`npm run deploy:worker` does both. The preview is
-<https://triosworld.triosworld.workers.dev>.
+`npm run deploy:worker` does both. Wrangler prints the new Version ID and the
+custom domains (`www.triosworld.in`, `triosworld.in`).
 
-The build must use the production gateway URL:
+## GitHub → Workers auto-deploy
 
+Not active yet. The repo has **zero Actions secrets**, and the workflow file
+cannot be pushed with the current git token (OAuth App without `workflow`
+scope). Two options:
+
+**A. GitHub Actions** (add via GitHub UI, then push is unnecessary):
+
+1. Repo → Settings → Secrets and variables → Actions → New repository secret:
+   - `CF_API_TOKEN` — Cloudflare API token with *Workers Scripts: Edit*.
+   - `CF_ACCOUNT_ID` — `3742aa76f3cb0c80518b41bb886fdea6`.
+2. Repo → Add file → Create new file → `.github/workflows/deploy-worker.yml`:
+
+```yaml
+name: Deploy Worker
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CF_API_TOKEN }}
+          accountId: ${{ secrets.CF_ACCOUNT_ID }}
 ```
-VITE_SUPABASE_URL=https://www.triosworld.in
-VITE_SUPABASE_ANON_KEY=<public anon key>
-VITE_CLOUDINARY_CLOUD_NAME=leuk7ogx
-```
 
-`.env.production.local` already holds those values locally; Vercel supplies the
-same variables to its own builds.
+**B. Cloudflare Workers Builds** (no workflow file): Cloudflare dashboard →
+Workers → `triosworld` → Settings → Builds → connect the GitHub repo, build
+command `npm run build`, deploy command `npx wrangler deploy`, branch `main`.
 
-## Cutover to www.triosworld.in
-
-DNS currently lives at Vercel (`ns1/ns2.vercel-dns.com`). The zone must be
-added to Cloudflare **before** the registrar is changed, and the API record
-must exist in Cloudflare **before** the nameserver switch, or the site loses
-its backend the moment DNS moves.
-
-1. **Add the site** — Cloudflare dashboard → *Add a site* → `triosworld.in` →
-   Free plan. Cloudflare shows the two nameservers to use.
-2. **Create the API record** in Cloudflare DNS (DNS only, not proxied):
-
-   | Type | Name | Target |
-   | --- | --- | --- |
-   | CNAME | `api` | `ef0eb42f342cfa45.vercel-dns-017.com` |
-
-   Keep the CAA records too (or omit CAA entirely):
-   `pki.goog`, `sectigo.com`, `letsencrypt.org`. There is no MX/TXT mail setup
-   on this domain, so nothing else needs copying.
-3. **Attach the public hosts** — uncomment the two `[[routes]]` blocks at the
-   bottom of `wrangler.toml` and run `npx wrangler deploy`. Cloudflare creates
-   the proxied `www` and apex records and issues the certificates.
-4. **Switch nameservers at Hostinger** from `ns1/ns2.vercel-dns.com` to the
-   Cloudflare pair from step 1.
-5. **Verify** (see below). Keep the Vercel `www`/apex domains attached until
-   this passes; they are the rollback.
-
-## Verify after cutover
+## Verify
 
 ```powershell
-curl.exe -sSI https://www.triosworld.in/                         # 200, CSP header
-curl.exe -sSI https://triosworld.in/                             # 308 → https://www.triosworld.in/
-curl.exe -sS  https://www.triosworld.in/health                   # {"ok":true,...,"cloudinary":true}
-curl.exe -sS  https://www.triosworld.in/functions/v1/trios-pay   # demo_mode:false, gateway:razorpay
-curl.exe -sSI https://www.triosworld.in/assets/<hashed>.js       # immutable cache
+curl.exe -sSI https://www.triosworld.in/                          # 200, CSP header
+curl.exe -sS  https://www.triosworld.in/health                    # database/storage neon, cloudinary true
+curl.exe -sS  https://www.triosworld.in/functions/v1/trios-pay    # configured:true, gateway:razorpay, demo_mode:false
+curl.exe -sS  https://www.triosworld.in/functions/v1/trios-admin/health
+curl.exe -sSI https://triosworld.in/                              # 308 -> https://www.triosworld.in/
 ```
 
-Then in a browser: product grid, product page images (Cloudinary), add to
-cart, checkout page with "Pay securely" enabled and no console/CSP errors,
-`/cart` → `/checkout` redirect.
+Then in a browser: product grid, product page images (Cloudinary), add to cart,
+checkout with Razorpay, `/cart` → `/checkout` redirect, `/admin` login.
 
-## Rollback
+## Notes
 
-Point Hostinger's nameservers back to `ns1/ns2.vercel-dns.com`. Vercel still
-has `triosworld.in` and `www.triosworld.in` attached with the same environment
-variables, so the old path resumes as soon as DNS propagates.
+- `www.triosworld.in` and `triosworld.in` are custom domains on the Worker;
+  `workers.dev` is disabled (`workers_dev = false`).
+- DNS is hosted on Cloudflare. Any leftover `api.triosworld.in` record no longer
+  serves traffic — browsers only ever call `www.triosworld.in`.
+- Rollback is `npx wrangler rollback` to the previous Worker version, not Vercel.

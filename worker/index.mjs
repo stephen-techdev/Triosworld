@@ -10,6 +10,7 @@
 import { neon } from '@neondatabase/serverless';
 import bcrypt from 'bcryptjs';
 import { handlePay } from './payments.mjs';
+import { handleAdmin } from './admin.mjs';
 
 // ────────────────────────────────────────────────────────────────────────
 // Helpers / Constants
@@ -880,6 +881,10 @@ async function handleFunctions(request, url, env, ctx, sql) {
 
   if (path === 'trios-pay' || path.startsWith('trios-pay/')) {
     return await handlePay(request, url, env, ctx, sql);
+  }
+
+  if (path === 'trios-admin' || path.startsWith('trios-admin/')) {
+    return await handleAdmin(request, url, env, sql);
   }
 
   return json(404, { error: 'Not found' });

@@ -118,13 +118,11 @@ function ImageField({ label, value, onChange }: {
 }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-  const [saved, setSaved] = useState<string | null>(null);
 
   const pick = async (files: FileList | null) => {
     const file = files?.[0];
     if (!file) return;
     setErr(null);
-    setSaved(null);
     setBusy(true);
     try {
       // Same compressor the product gallery uses: any file, any size, any
@@ -134,13 +132,6 @@ function ImageField({ label, value, onChange }: {
       const prepared = await prepareImage(file);
       const res = await uploadProductImage(prepared.filename, prepared.contentType, prepared.data);
       onChange(res.url);
-
-      const kb = (v: number) => `${Math.max(1, Math.round(v / 1024))} KB`;
-      setSaved(
-        prepared.originalBytes > prepared.bytes
-          ? `Compressed ${kb(prepared.originalBytes)} → ${kb(prepared.bytes)}.`
-          : `Uploaded at ${kb(prepared.bytes)} — already web-ready.`,
-      );
     } catch (e) {
       setErr(e instanceof Error ? e.message : 'Upload failed');
     } finally {
@@ -159,7 +150,6 @@ function ImageField({ label, value, onChange }: {
           <input type="file" accept="image/*" className="sr-only" onChange={e => pick(e.target.files)} />
         </label>
       </div>
-      {saved && <p className="mt-1 text-[10px] text-green-700">{saved}</p>}
       {err && <p className="mt-1 text-[10px] text-red-600">{err}</p>}
       {value && (
         <img src={value} alt="" className="mt-2 h-24 w-20 rounded border border-ink/10 object-cover bg-stone/40" />

@@ -2232,7 +2232,6 @@ function GalleryField({ images, onChange, max = 10, onDetectedColor }: {
   const [uploading, setUploading] = useState(false);
   const [progress, setProgress] = useState<{ done: number; total: number; label: string } | null>(null);
   const [err, setErr] = useState<string | null>(null);
-  const [saved, setSaved] = useState<string | null>(null);
   const [detected, setDetected] = useState<string | null>(null);
 
   const move = (from: number, delta: number) => {
@@ -2244,31 +2243,9 @@ function GalleryField({ images, onChange, max = 10, onDetectedColor }: {
     onChange(next);
   };
 
-  /**
-   * What the operator is told after a batch — every time, never nothing.
-   *
-   * The old message was gated on `before > after`, so an already-optimised
-   * photo, or a format the browser cannot re-encode (a RAW, an SVG — both of
-   * which go up byte for byte), finished with no confirmation at all. Silence
-   * read exactly like "it did not compress", which is what was reported.
-   */
-  const describe = (n: number, before: number, after: number) => {
-    const kb = (v: number) => `${Math.max(1, Math.round(v / 1024))} KB`;
-    const many = n > 1 ? 's' : '';
-    if (before > after) {
-      const pct = Math.max(1, Math.round(((before - after) / before) * 100));
-      return `Compressed ${n} photo${many}: ${kb(before)} → ${kb(after)} (${pct}% smaller). The card now loads much faster.`;
-    }
-    if (before === after) {
-      return `Photo${many} added at ${kb(after)} — already web-ready, so nothing needed shrinking. Formats the browser cannot re-encode are uploaded unchanged.`;
-    }
-    return `${n} photo${many} added at ${kb(after)}.`;
-  };
-
   const onPick = async (files: FileList | null) => {
     if (!files?.length) return;
     setErr(null);
-    setSaved(null);
     setDetected(null);
     const room = Math.max(0, max - images.length);
     const picked = Array.from(files).slice(0, room);
@@ -2328,15 +2305,11 @@ function GalleryField({ images, onChange, max = 10, onDetectedColor }: {
         }),
       );
 
-      const totalBefore = prepared.reduce((s, p) => s + p.originalBytes, 0);
-      const totalAfter = prepared.reduce((s, p) => s + p.bytes, 0);
-
       onChange(
         [...images, ...results.map(r => ({ url: r.res.url, name: r.p.filename }))].slice(0, max),
       );
 
-      // Say what happened BEFORE anything else can get in the way.
-      setSaved(describe(picked.length, totalBefore, totalAfter));
+      // The gallery itself is the confirmation. No compression/size chatter.
 
       // Colour sampling re-downloads the photo, so it runs last: it must never
       // delay the confirmation, and only the first photo is ever tried — the
@@ -2362,7 +2335,7 @@ function GalleryField({ images, onChange, max = 10, onDetectedColor }: {
     <div>
       <div className="flex items-center justify-between gap-2">
         <span className="text-[11px] text-ink/65">
-          Photos — up to {max}. Compressed in your browser before upload, so pages stay fast.
+          Photos — up to {max}.
         </span>
         <span className="text-[11px] text-ink/65 shrink-0">{images.length}/{max}</span>
       </div>
@@ -2435,7 +2408,6 @@ function GalleryField({ images, onChange, max = 10, onDetectedColor }: {
         )}
       </label>
 
-      {saved && <p className="text-[11px] text-green-700 mt-1.5">{saved}</p>}
       {detected && <p className="text-[11px] text-ink/60 mt-1.5">{detected}</p>}
       {err && <p className="text-[11px] text-red-600 mt-1.5">{err}</p>}
     </div>

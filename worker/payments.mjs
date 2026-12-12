@@ -616,13 +616,14 @@ async function handleCreate(request, env, ctx, sql) {
     return json({ error: 'Could not create the order. Please try again.', detail: lastError }, 500);
   }
 
-  // The audit row is a nicety: don't make the customer wait for a second
-  // database round trip before the payment page opens.
-  ctx.waitUntil(recordEvent(sql, order.id, 'created', {
+  // Keep this awaited: `ctx` here is the auth context, not the Worker
+  // ExecutionContext, so there is no waitUntil. Skipping the insert would also
+  // drop the "created" event from the order timeline.
+  await recordEvent(sql, order.id, 'created', {
     total: totals.total,
     items: lines.length,
     demo: cfg.demoMode,
-  }));
+  });
 
   const payment = {
     mode: cfg.demoMode ? 'demo' : 'live',

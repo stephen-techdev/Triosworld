@@ -2223,7 +2223,7 @@ interface GalleryImage { url: string; name: string }
  * to `onDetectedColor`, so the colour box names the colour the operator just
  * photographed — no typing, no picker.
  */
-function GalleryField({ images, onChange, max = 10, onDetectedColor }: {
+function GalleryField({ images, onChange, max = 25, onDetectedColor }: {
   images: GalleryImage[];
   onChange: (next: GalleryImage[]) => void;
   max?: number;

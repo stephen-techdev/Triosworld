@@ -841,7 +841,7 @@ export async function handleAdmin(request, url, env, sql) {
       if (typeof body.is_active === 'boolean') push('is_active', body.is_active);
       if (body.colors !== undefined) push('colors', JSON.stringify(normalizeColors(body.colors)), '::jsonb');
       if (Array.isArray(body.images)) {
-        const imgs = body.images.map(String).filter(Boolean).slice(0, 10);
+        const imgs = body.images.map(String).filter(Boolean).slice(0, 25);
         push('images', JSON.stringify(imgs), '::jsonb');
         push('image_url', imgs[0] ?? null);
       }
@@ -1045,7 +1045,7 @@ export async function handleAdmin(request, url, env, sql) {
       }
 
       const images = Array.isArray(body.images)
-        ? body.images.map((i) => String(i).trim()).filter(Boolean).slice(0, 10)
+        ? body.images.map((i) => String(i).trim()).filter(Boolean).slice(0, 25)
         : [];
       const explicitUrl = body.image_url ? String(body.image_url).trim() : '';
       const allImages = explicitUrl ? [explicitUrl, ...images] : images;

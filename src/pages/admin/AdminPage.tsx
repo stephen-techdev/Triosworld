@@ -59,7 +59,7 @@ function shortDate(iso: string | null): string {
 }
 
 /**
- * Admin dashboard at the private ADMIN_BASE route.
+ * Admin dashboard at `/admin` (signed in; signed out redirects to the login).
  *
  * Reached only through the private operator sign-in page. Everything it
  * displays comes from the `trios-admin` edge function, which re-verifies the

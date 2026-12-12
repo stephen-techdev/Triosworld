@@ -9,8 +9,8 @@ import { ADMIN_BASE } from '@/lib/adminRoute';
 import { prefetchAdminConsole } from '@/lib/routePrefetch';
 
 /**
- * Standalone operator sign-in at /admin/login (also served at the private
- * ADMIN_LOGIN_PATH).
+ * Standalone operator sign-in at /admin/login (the URL `/admin` redirects to
+ * while signed out).
  *
  * Separate from the customer login on purpose: no storefront header, footer or
  * floating buttons, and it is `noindex` so operator credentials can never be

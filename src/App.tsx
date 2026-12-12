@@ -1,5 +1,5 @@
 import { lazy, Suspense } from 'react';
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import { BrowserRouter, Routes, Route } from 'react-router-dom';
 import { MotionConfig } from 'framer-motion';
 import { Loader2 } from 'lucide-react';
 import { StoreProvider } from '@/store/StoreContext';
@@ -50,14 +50,12 @@ export default function App() {
           <BrowserRouter>
             <Suspense fallback={<RouteFallback />}>
               <Routes>
-                {/* Operator sign-in is not linked from the storefront. It is
-                    reached only by typing /admin (or the private bookmark
-                    path) directly. Both render full-bleed, with no storefront
-                    header, footer or floating buttons. The dashboard itself
-                    stays on the unlisted ADMIN_BASE route. */}
+                {/* Operator sign-in is not linked from the storefront. `/admin`
+                    is the only entry: signed out it lands on
+                    `/admin/login`, signed in it renders the dashboard. Both
+                    render full-bleed, with no storefront header, footer or
+                    floating buttons. */}
                 <Route path={ADMIN_LOGIN_PATH} element={<AdminLoginPage />} />
-                <Route path="/admin/login" element={<AdminLoginPage />} />
-                <Route path="/admin" element={<Navigate to="/admin/login" replace />} />
                 <Route element={<Layout />}>
                   {/* The shop is the front door: the bare domain renders
                       Shop All directly (no Login redirect, no second chunk

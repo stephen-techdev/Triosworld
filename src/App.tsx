@@ -50,9 +50,9 @@ export default function App() {
           <BrowserRouter>
             <Suspense fallback={<RouteFallback />}>
               <Routes>
-                {/* Operator sign-in is reachable from the footer's "Admin
-                    access" link at /admin/login, and from the private
-                    bookmark path. Both render full-bleed, with no storefront
+                {/* Operator sign-in is not linked from the storefront. It is
+                    reached only by typing /admin (or the private bookmark
+                    path) directly. Both render full-bleed, with no storefront
                     header, footer or floating buttons. The dashboard itself
                     stays on the unlisted ADMIN_BASE route. */}
                 <Route path={ADMIN_LOGIN_PATH} element={<AdminLoginPage />} />

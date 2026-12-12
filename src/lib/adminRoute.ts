@@ -1,10 +1,10 @@
 /**
  * The operator dashboard entrance.
  *
- * The sign-in page is reachable at /admin/login from the storefront footer's
- * "Admin access" link, and at this private path for a bookmark. The dashboard
- * itself stays on this unlisted route; the password and the server-issued
- * token remain the real protection.
+ * The sign-in page is reached by typing /admin (which redirects to
+ * /admin/login) or the private path below for a bookmark. It is deliberately
+ * not linked from the storefront. The dashboard itself stays on this unlisted
+ * route; the password and the server-issued token remain the real protection.
  *
  * Bookmark: https://www.triosworld.in/trios-ops-9x4k/login
  */

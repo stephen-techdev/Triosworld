@@ -939,7 +939,7 @@ export default {
     if (url.pathname === '/health' || url.pathname === '/gateway-health') {
       const res = json(200, {
         ok: true, service: 'triosworld-worker', database: 'neon',
-        storage: 'neon', cloudinary: !!env.CLOUDINARY_CLOUD_NAME,
+        storage: 'cloudinary', cloudinary: !!env.CLOUDINARY_CLOUD_NAME,
       });
       applyCors(res, request); return res;
     }

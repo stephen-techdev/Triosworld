@@ -7,15 +7,22 @@ Supabase, D1 or KV at runtime.
 browser → www.triosworld.in → Worker "triosworld"
                                ├─ static: dist/ (Workers Assets)
                                └─ API: /rest/v1, /auth/v1, /storage/v1, /functions/v1
-                                        ├─ Neon Postgres (orders, auth, products, storage)
-                                        ├─ Cloudinary (image upload/CDN)
+                                        ├─ Neon Postgres (orders, auth, products)
+                                        ├─ Cloudinary (product images: storage + CDN)
                                         └─ Razorpay (live payments + webhook)
 ```
 
 `worker/index.mjs` serves the Supabase-compatible gateway itself. Auth is
-mobile + password (bcrypt in `public.profiles`), storage falls back to Neon
-`public.storage_objects` when Cloudinary is unavailable, and payments are
-verified server-side against Razorpay.
+mobile + password (bcrypt in `public.profiles`), payments are verified
+server-side against Razorpay, and **all product/brand images live on
+Cloudinary** (`res.cloudinary.com/leuk7ogx`, folder `triosworld/product-images`).
+
+The legacy `public.storage_objects` table still exists for the transient
+WhatsApp order screenshot (`orders/<ref>.png`), but no product image bytes are
+stored in Neon anymore. Every product row points at a Cloudinary
+`image/upload/v…` URL; the historical Neon objects were uploaded and then
+deleted (a local gzipped backup is kept outside git in
+`local/data/storage-backup.json.gz`).
 
 ## Files
 
@@ -112,7 +119,7 @@ jobs:
 
 ```powershell
 curl.exe -sSI https://www.triosworld.in/                          # 200, CSP header
-curl.exe -sS  https://www.triosworld.in/health                    # database/storage neon, cloudinary true
+curl.exe -sS  https://www.triosworld.in/health                    # database neon, storage cloudinary, cloudinary true
 curl.exe -sS  https://www.triosworld.in/functions/v1/trios-pay    # configured:true, gateway:razorpay, demo_mode:false
 curl.exe -sS  https://www.triosworld.in/functions/v1/trios-admin/health
 curl.exe -sSI https://triosworld.in/                              # 308 -> https://www.triosworld.in/

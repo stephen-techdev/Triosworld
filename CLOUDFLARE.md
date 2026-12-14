@@ -60,8 +60,11 @@ in `wrangler.toml`.
 
 Paid orders automatically receive a confirmation email with an A4 PDF receipt
 attached. The ledger lives in `public.order_emails`; `/health` reports
-`email_configured`. Full setup, Razorpay events, testing and troubleshooting are
-in [`RESEND_SETUP.md`](./RESEND_SETUP.md).
+`email_configured`. The `triosworld.in` sending domain is **Verified** in Resend:
+`TXT resend._domainkey`, `CNAME rsend` and `CNAME send` (both DNS-only), plus
+`TXT _dmarc`. No `MX` is configured, so `support@` cannot receive replies yet.
+Full setup, Razorpay events, testing and troubleshooting are in
+[`RESEND_SETUP.md`](./RESEND_SETUP.md).
 
 ## Deploy
 

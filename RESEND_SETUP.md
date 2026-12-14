@@ -63,16 +63,29 @@ Worker without exposing them.
 1. Create/log in at <https://resend.com>.
 2. **Domains → Add Domain** and enter `triosworld.in`.
 3. Add the DNS records Resend shows at your DNS provider (Cloudflare DNS for this
-   project). They are normally:
-   - one `MX` + `TXT` SPF record for the sending subdomain,
-   - one or more DKIM `TXT`/`CNAME` records,
-   - optional DMARC `TXT` (`_dmarc`).
+   project). For the Tokyo (`ap-northeast-1`) region used here, the sending
+   records are:
+   - DKIM: `TXT resend._domainkey`
+   - SPF: `CNAME rsend → rsend-apne1.forge.rmta.net` (**DNS only**)
+   - SPF: `CNAME send → send.forge.rmta.net` (**DNS only**)
+   - DMARC: `TXT _dmarc → v=DMARC1; p=none;`
+   The CNAMEs must stay **DNS only** (grey cloud), not proxied. An `MX` record is
+   only needed to receive mail at the domain; it is not required for sending.
    Copy the **exact** names/values from Resend — do not retype them.
-4. Wait until the domain shows **Verified**.
+4. Wait until the domain shows **Verified**. Cloudflare usually publishes the
+   records within minutes; Resend re-checks automatically.
 5. **API Keys → Create API Key**, permission **Sending access**, restricted to
    `triosworld.in`. Copy the key once and set it as `RESEND_API_KEY`.
 6. Set `RESEND_FROM_EMAIL` to an address on that domain, e.g.
    `support@triosworld.in`. It must match the verified domain.
+
+`triosworld.in` was verified on 14 Dec 2026 with the records above
+(`resend._domainkey`, `rsend`, `send`, `_dmarc`). If you later proxy the sending
+CNAMEs or change the region, Resend's verification will fail again.
+
+The `support@triosworld.in` footer address is informational for now: no `MX`
+record is configured, so replies are not delivered. Add Resend's receiving `MX`
+(or another mailbox provider) if you want customers to be able to reply.
 
 For a quick pre-domain smoke test only, Resend's `onboarding@resend.dev` sender
 can email the Resend account owner. It is not suitable for customers.
@@ -155,7 +168,8 @@ check, producing a 32 KB A4 PDF.
 
 | Scenario | Expected | Status |
 | --- | --- | --- |
-| Successful payment | One email, PDF attached, `sent` | Verified locally (PDF/email/claim); live send needs the key |
+| Successful payment | One email, PDF attached, `sent` | Verified locally (PDF/email/claim); live send uses the verified domain |
+| Live Resend delivery (verified domain + PDF attachment) | `Delivered` event | Verified 14 Dec 2026, Resend id `01a273fc-3b44-750c-8aae-2f4616ac626f` |
 | Failed payment | No email, order `failed` | Code path; `markPaid` returns false |
 | Pending payment | No email | Code path; status returns `pending` |
 | Repeated webhook | No second email | Claim test passed (`immediate duplicate … blocked`) |
@@ -165,10 +179,13 @@ check, producing a 32 KB A4 PDF.
 | PDF failure | `failed`, no Resend call | Simulated failure test passed |
 | Duplicate receipt request | Cooldown blocks it | Claim test passed |
 | Admin resend | Allowed after cooldown, paid only | Claim test passed |
-| Admin test email | Operator-only, no customer data | New endpoint; needs the key |
+| Admin test email | Operator-only, no customer data | Ready; requires the operator to sign in |
 
-Live inbox delivery is the only thing that cannot be proven without your Resend
-account and verified domain. The admin test email is the safe way to prove it.
+Live provider delivery was confirmed on 14 Dec 2026: a test message from
+`TriosWorld <support@triosworld.in>` with a PDF attachment reached Resend's
+**Delivered** event. The admin **Send test email to me** button exercises the
+same Worker code path and should be used after any later key, sender, or DNS
+change.
 
 ## 7. Troubleshooting
 
@@ -182,21 +199,32 @@ account and verified domain. The admin test email is the safe way to prove it.
 | `no_email` | Checkout email was blank/invalid; nothing is sent |
 | `retry_limit` | Automatic attempts exhausted; use **Resend receipt** |
 | PDF error | Check Worker logs; the email row stays `failed`, no send |
+| Replies to `support@triosworld.in` bounce | No `MX` is configured; add Resend receiving or another mailbox |
+| Domain shows Pending/Not Started | DNS record wrong, proxied CNAME, or not propagated; compare with the verified values above |
 | Admin orders list errors after deploy | Migration not applied in that database |
 
 Server logs mask customer addresses and strip token-shaped strings from Resend
 errors. The API key is never logged or returned to the browser.
 
-## 8. Remaining manual steps
+## 8. Setup checklist
 
-- [ ] Add and verify `triosworld.in` in Resend (DNS records).
-- [ ] Create a sending-only API key.
-- [ ] `wrangler secret put RESEND_API_KEY`
-- [ ] `wrangler secret put RESEND_FROM_EMAIL` (verified sender)
-- [ ] Deploy, then confirm `email_configured: true` in `/health`.
-- [ ] Admin → Orders & Payments → **Send test email to me**, check inbox + spam.
+- [x] Add and verify `triosworld.in` in Resend (DKIM, both SPF CNAMEs, DMARC).
+- [x] Create a sending-only API key (`triosworld-worker`, all domains).
+- [x] `wrangler secret put RESEND_API_KEY`
+- [x] `wrangler secret put RESEND_FROM_EMAIL` (`support@triosworld.in`)
+- [x] Deploy, then confirm `email_configured: true` in `/health`.
+- [x] Confirm Resend reports **Delivered** for a PDF-attachment test send.
+- [ ] Admin → Orders & Payments → **Send test email to me** (optional; uses the
+      same Worker path and sends to the signed-in operator).
 - [ ] Optionally resend one controlled paid order and confirm the PDF attachment.
-- [ ] Keep `support@triosworld.in` monitored for replies/bounces.
+- [ ] Add an `MX` (Resend receiving or another provider) if `support@triosworld.in`
+      should accept replies. Sending does not need it.
 
 Existing paid orders are **not** retroactively emailed. They are sent only if an
 operator explicitly uses **Resend receipt**.
+
+The first new paid order after 14 Dec 2026 will be the full live end-to-end
+check: Razorpay verification → `order_emails` claim → A4 PDF → Resend →
+`Delivered`. If Resend rejects a send while DNS is wrong, the row is marked
+`failed` with a masked error and capped automatic retries; fix DNS/secrets and
+use **Resend receipt** from admin.

@@ -49,9 +49,19 @@ Set with `npx wrangler secret put <NAME>`. Current required list:
 | `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET` | Checkout order creation + signature verify |
 | `RAZORPAY_WEBHOOK_SECRET` | `/trios-pay/webhook` signature |
 | `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` | Signed uploads / deletes |
+| `RESEND_API_KEY` | Transactional email (paid-order receipts) |
+| `RESEND_FROM_EMAIL` | Verified Resend sender, e.g. `support@triosworld.in` |
 
-`PUBLIC_URL` and `CLOUDINARY_CLOUD_NAME` (`leuk7ogx`) are plain `[vars]` in
-`wrangler.toml`.
+`PUBLIC_URL`, `CLOUDINARY_CLOUD_NAME` (`leuk7ogx`), `RESEND_FROM_NAME`
+(`TriosWorld`) and `SUPPORT_EMAIL` (`support@triosworld.in`) are plain `[vars]`
+in `wrangler.toml`.
+
+## Email (Resend)
+
+Paid orders automatically receive a confirmation email with an A4 PDF receipt
+attached. The ledger lives in `public.order_emails`; `/health` reports
+`email_configured`. Full setup, Razorpay events, testing and troubleshooting are
+in [`RESEND_SETUP.md`](./RESEND_SETUP.md).
 
 ## Deploy
 

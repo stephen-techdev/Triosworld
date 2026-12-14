@@ -24,6 +24,10 @@ run_worker_first = true
 PUBLIC_URL = "https://www.triosworld.in"
 # CLOUDINARY_CLOUD_NAME for image delivery
 CLOUDINARY_CLOUD_NAME = "leuk7ogx"
+# Transactional email (Resend). RESEND_API_KEY and RESEND_FROM_EMAIL are
+# Worker secrets; only the public display name/support address live here.
+RESEND_FROM_NAME = "TriosWorld"
+SUPPORT_EMAIL = "support@triosworld.in"
 
 [observability]
 enabled = false

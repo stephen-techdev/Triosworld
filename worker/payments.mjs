@@ -9,7 +9,13 @@
  *   POST /webhook      signature-verified Razorpay callback
  *   POST /demo-settle  settlement when PAYMENT_DEMO_MODE=true
  *   GET  /receipt      full receipt for paid orders
+ *
+ * A confirmation email + PDF receipt is queued only when `markPaid` reports a
+ * real transition to `paid` (or when a paid order is re-checked and has no sent
+ * ledger row yet). Repeat webhooks, failed, pending, expired and refunded
+ * payments can never reach Resend.
  */
+import { queueOrderConfirmation } from './orderEmail.mjs';
 
 const PAYMENT_WINDOW_MINUTES = 15;
 const DEFAULT_FREE_SHIPPING_OVER = 0;
@@ -445,14 +451,15 @@ async function markPaid(sql, order, opts) {
     return false;
   }
 
+  const method = String(opts.method || order.payment_method || 'upi').slice(0, 24);
   const rows = await sql.query(
     `update public.orders
         set payment_status = 'paid', payment_provider = $2, payment_id = $3,
             payment_reference = $4, amount_paid = $5, paid_at = now(),
-            status = 'placed', updated_at = now()
+            payment_method = $6, status = 'placed', updated_at = now()
       where id = $1 and payment_status <> 'paid'
       returning id`,
-    [order.id, opts.provider, opts.paymentId, opts.reference, opts.amountPaid],
+    [order.id, opts.provider, opts.paymentId, opts.reference, opts.amountPaid, method],
   );
 
   if (rows.length > 0 && !opts.skipStock) {
@@ -706,7 +713,7 @@ async function handleCreate(request, env, ctx, sql) {
   });
 }
 
-async function handleStatus(url, env, sql) {
+async function handleStatus(url, env, sql, exec) {
   const cfg = config(env);
   const order = await loadOrder(
     sql,
@@ -716,6 +723,10 @@ async function handleStatus(url, env, sql) {
   if (!order) return json({ error: 'Order not found' }, 404);
 
   if (['paid', 'failed', 'expired', 'refunded'].includes(order.payment_status)) {
+    // Self-healing: if the payment transition was verified but the email task
+    // never ran (cold start, transient error), a paid order's status check can
+    // claim the pending ledger row. Already-sent rows are left alone.
+    if (order.payment_status === 'paid') queueOrderConfirmation(env, sql, order.id, exec);
     return json({
       payment_status: order.payment_status,
       verified: order.payment_status === 'paid',
@@ -727,14 +738,16 @@ async function handleStatus(url, env, sql) {
   if (!cfg.demoMode && cfg.configured) {
     const found = await findGatewayPayment(cfg, order);
     if (found) {
-      await markPaid(sql, order, {
+      const paid = await markPaid(sql, order, {
         provider: 'razorpay',
         paymentId: found.id,
         reference: found.order_id ?? found.id,
         amountPaid: Math.round(found.amount / 100),
+        method: found.method,
         event: 'status_verified',
         detail: { source: 'gateway_poll', method: found.method },
       });
+      if (paid) queueOrderConfirmation(env, sql, order.id, exec);
       const fresh = await sql.query('select * from public.orders where id = $1 limit 1', [order.id]);
       const updated = fresh[0] ?? order;
       return json({
@@ -880,7 +893,7 @@ async function handleTrack(request, url, sql) {
   });
 }
 
-async function handleWebhook(request, env, sql) {
+async function handleWebhook(request, env, sql, exec) {
   const cfg = config(env);
   const raw = await request.text();
   const signature = request.headers.get('x-razorpay-signature') ?? '';
@@ -939,14 +952,22 @@ async function handleWebhook(request, env, sql) {
       amount = Math.round(captured.amount / 100);
     }
 
-    await markPaid(sql, order, {
+    const method =
+      captured?.method ??
+      (typeof entity.method === 'string' && entity.method ? entity.method : undefined);
+
+    const paid = await markPaid(sql, order, {
       provider: 'razorpay',
       paymentId,
       reference,
       amountPaid: amount,
+      method,
       event: 'webhook_paid',
-      detail: { event, method: entity.method ?? 'upi' },
+      detail: { event, method: method ?? 'upi' },
     });
+    // `markPaid` returns true only on the pending -> paid transition, so a
+    // repeated Razorpay delivery cannot produce a second email.
+    if (paid) queueOrderConfirmation(env, sql, order.id, exec);
   } else if (event === 'payment.failed') {
     const meta = order.gateway_meta ?? {};
     await sql.query(
@@ -979,7 +1000,7 @@ async function handleWebhook(request, env, sql) {
   return json({ ok: true });
 }
 
-async function handleDemoSettle(request, env, sql) {
+async function handleDemoSettle(request, env, sql, exec) {
   const cfg = config(env);
   if (!cfg.demoMode) return json({ error: 'Not available' }, 403);
 
@@ -997,6 +1018,7 @@ async function handleDemoSettle(request, env, sql) {
     detail: { note: 'No gateway configured - settled server-side in demo mode.' },
   });
 
+  if (paid) queueOrderConfirmation(env, sql, order.id, exec);
   return json({ ok: paid, demo: true });
 }
 
@@ -1038,7 +1060,7 @@ async function handleReceipt(url, sql) {
 }
 
 /** Entry point for /functions/v1/trios-pay/* */
-export async function handlePay(request, url, env, ctx, sql) {
+export async function handlePay(request, url, env, ctx, sql, exec) {
   const path = url.pathname
     .replace(/^\/functions\/v1\/trios-pay\/?/, '')
     .replace(/\/+$/, '');
@@ -1053,15 +1075,16 @@ export async function handlePay(request, url, env, ctx, sql) {
       webhook_configured: Boolean(cfg.webhookSecret),
       upi_fallback_configured: Boolean(cfg.upiVpa),
       configured: cfg.configured,
+      email_configured: Boolean(env.RESEND_API_KEY && env.RESEND_FROM_EMAIL),
     });
   }
 
   try {
     if (path === 'create' && method === 'POST') return await handleCreate(request, env, ctx, sql);
-    if (path === 'status' && method === 'GET') return await handleStatus(url, env, sql);
+    if (path === 'status' && method === 'GET') return await handleStatus(url, env, sql, exec);
     if (path === 'track' && method === 'GET') return await handleTrack(request, url, sql);
-    if (path === 'webhook' && method === 'POST') return await handleWebhook(request, env, sql);
-    if (path === 'demo-settle' && method === 'POST') return await handleDemoSettle(request, env, sql);
+    if (path === 'webhook' && method === 'POST') return await handleWebhook(request, env, sql, exec);
+    if (path === 'demo-settle' && method === 'POST') return await handleDemoSettle(request, env, sql, exec);
     if (path === 'receipt' && method === 'GET') return await handleReceipt(url, sql);
     return json({ error: 'Not found' }, 404);
   } catch (error) {

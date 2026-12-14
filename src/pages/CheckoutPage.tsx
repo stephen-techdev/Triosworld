@@ -120,7 +120,9 @@ export default function CheckoutPage() {
   const validate = (): FormErrors => {
     const e: FormErrors = {};
     if (!form.fullName.trim()) e.fullName = 'Full name is required';
-    // Email is optional: we send no email notifications.
+    // Email is optional. When provided, the Worker emails the PDF payment
+    // receipt after Razorpay payment verification; without it the success page
+    // still offers the receipt for download.
     if (form.email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim())) {
       e.email = 'Enter a valid email, or leave it blank';
     }
@@ -433,7 +435,7 @@ export default function CheckoutPage() {
                 onChange={v => updateField('mobile', v.replace(/\D/g, '').slice(0, 10))}
                 error={errors.mobile} placeholder="9876543210" maxLength={10} />
               <div className="sm:col-span-2">
-                <Field id="email" label="Email (optional)" type="email" value={form.email}
+                <Field id="email" label="Email (for your PDF receipt)" type="email" value={form.email}
                   onChange={v => updateField('email', v)} error={errors.email} placeholder="arjun@email.com" />
               </div>
               <Field id="pincode" label="PIN code" required value={form.pincode}

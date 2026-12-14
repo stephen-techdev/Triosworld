@@ -67,6 +67,14 @@ export interface AdminOrder {
   paid_at: string | null;
   created_at: string;
   user_id: string | null;
+  /** Resend confirmation-email ledger (null until the first attempt). */
+  email_status?: 'pending' | 'sending' | 'sent' | 'failed' | 'no_email' | null;
+  email_sent_at?: string | null;
+  email_last_error?: string | null;
+  email_last_attempt_at?: string | null;
+  email_retry_count?: number | null;
+  resend_message_id?: string | null;
+  receipt_path?: string | null;
   /** Set when the operator moved a delivered order to Trash; cleared on restore. */
   trashed_at?: string | null;
   shipping_address: {
@@ -424,6 +432,23 @@ export const getOrders = (params: { status?: string; q?: string } = {}) => {
 
 export const updateOrder = (id: string, patch: { status?: string; payment_status?: string }) =>
   adminRequest<{ ok: boolean }>('/order', { method: 'POST', body: JSON.stringify({ id, ...patch }) });
+
+/**
+ * Admin-only resend of the paid-order confirmation email. The Worker re-checks
+ * the order is paid, uses a short cooldown, and returns a friendly message.
+ */
+export const resendOrderReceipt = (id: string) =>
+  adminRequest<{ ok: boolean; message: string; to?: string; sent_at?: string }>(
+    '/order-resend-receipt',
+    { method: 'POST', body: JSON.stringify({ id }) },
+  );
+
+/** Sends a no-customer-data smoke test to the signed-in operator's email. */
+export const sendTestEmail = () =>
+  adminRequest<{ ok: boolean; message: string; to?: string }>(
+    '/email-test',
+    { method: 'POST', body: JSON.stringify({}) },
+  );
 
 export const deleteOrder = (id: string) =>
   adminRequest<{ ok: boolean }>('/order-delete', { method: 'POST', body: JSON.stringify({ id }) });

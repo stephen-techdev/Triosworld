@@ -6,6 +6,8 @@
  * image upload/delete (Cloudinary signed, Neon fallback), feedback, settings.
  */
 import bcrypt from 'bcryptjs';
+import { sendOrderConfirmation } from './orderEmail.mjs';
+import { maskEmail, resendConfigured, sendResendEmail, validEmail } from './resend.mjs';
 
 const SESSION_HOURS = 168;
 const BCRYPT_ROUNDS = 10;
@@ -502,25 +504,33 @@ export async function handleAdmin(request, url, env, sql) {
 
       const where = [];
       const params = [];
-      where.push(trash ? 'trashed_at is not null' : 'trashed_at is null');
+      where.push(trash ? 'o.trashed_at is not null' : 'o.trashed_at is null');
       if (status && status !== 'all') {
         params.push(status);
-        where.push(`payment_status = $${params.length}`);
+        where.push(`o.payment_status = $${params.length}`);
       }
       if (search) {
         params.push(`%${search}%`);
-        where.push(`(order_number ilike $${params.length} or customer_mobile ilike $${params.length} or customer_name ilike $${params.length})`);
+        where.push(`(o.order_number ilike $${params.length} or o.customer_mobile ilike $${params.length} or o.customer_name ilike $${params.length})`);
       }
       params.push(limit);
 
       const rows = await sql.query(
-        `select id, order_number, customer_name, customer_mobile, customer_email, items,
-                subtotal, shipping, discount, total, amount_paid, status, payment_status,
-                payment_method, payment_provider, payment_id, payment_reference, paid_at,
-                created_at, user_id, shipping_address, trashed_at
-           from public.orders
+        `select o.id, o.order_number, o.customer_name, o.customer_mobile, o.customer_email, o.items,
+                o.subtotal, o.shipping, o.discount, o.total, o.amount_paid, o.status, o.payment_status,
+                o.payment_method, o.payment_provider, o.payment_id, o.payment_reference, o.paid_at,
+                o.created_at, o.user_id, o.shipping_address, o.trashed_at,
+                e.email_status, e.email_sent_at, e.email_last_error, e.resend_message_id,
+                e.receipt_path, e.email_retry_count, e.email_last_attempt_at
+           from public.orders o
+           left join (
+             select order_id, email_status, sent_at as email_sent_at, last_error as email_last_error,
+                    resend_message_id, receipt_path, retry_count as email_retry_count,
+                    last_attempt_at as email_last_attempt_at
+               from public.order_emails
+           ) e on e.order_id = o.id
           where ${where.join(' and ')}
-          order by ${trash ? 'trashed_at' : 'created_at'} desc
+          order by ${trash ? 'o.trashed_at' : 'o.created_at'} desc
           limit $${params.length}`,
         params,
       );
@@ -583,6 +593,123 @@ export async function handleAdmin(request, url, env, sql) {
         [id],
       );
       return json({ events: rows });
+    }
+
+    /**
+     * Resend the payment-confirmation email for a paid order.
+     *
+     * Authorisation is the normal operator session. The Worker's `order_emails`
+     * claim adds a short cooldown so a double-click or a slow page cannot send
+     * two copies, and an already-sent row is never re-sent by the automatic
+     * payment path.
+     */
+    if (path === 'order-resend-receipt' && method === 'POST') {
+      const body = await request.json().catch(() => ({}));
+      const id = String(body.id ?? '');
+      if (!id) return json({ error: 'Order id is required' }, 400);
+
+      const rows = await sql.query(
+        'select id, order_number, payment_status from public.orders where id = $1 limit 1',
+        [id],
+      );
+      const order = rows[0];
+      if (!order) return json({ error: 'Order not found' }, 404);
+      if (order.payment_status !== 'paid') {
+        return json({ error: 'Only a paid order can receive a payment receipt email.' }, 400);
+      }
+
+      let result;
+      try {
+        result = await sendOrderConfirmation(env, sql, id, {
+          mode: 'admin',
+          adminEmail: session.email,
+        });
+      } catch (error) {
+        console.error('[admin] receipt resend failed', {
+          order: order.order_number,
+          error: String(error?.message ?? error).slice(0, 300),
+        });
+        return json({ error: 'Could not send the receipt email. Please try again.' }, 500);
+      }
+
+      if (result.ok) {
+        await audit(sql, session.email, 'order.resend_receipt', 'order', id, {
+          message_id: result.messageId,
+          receipt: result.receiptNumber,
+        });
+        return json({
+          ok: true,
+          message: `Receipt emailed to ${result.to}.`,
+          to: result.to,
+          sent_at: result.sentAt,
+        });
+      }
+
+      const messages = {
+        no_email: 'This order has no valid customer email address.',
+        not_configured: 'Email is not configured on the server. Add RESEND_API_KEY and RESEND_FROM_EMAIL.',
+        already_sent: 'A receipt was just sent. Please wait a moment before resending again.',
+        busy: 'A receipt is being sent right now. Please try again in a moment.',
+        cooldown: 'A receipt was just sent. Please wait a few seconds before trying again.',
+        pdf_failed: 'Could not generate the receipt PDF. Please try again.',
+        template_failed: 'Could not build the receipt email. Please try again.',
+        send_failed: `Resend rejected the email: ${result.error ?? 'unknown error'}`,
+        not_paid: 'Only a paid order can receive a payment receipt email.',
+        order_not_found: 'Order not found.',
+        stale_order: 'This order is too old for an automatic email. Use resend instead.',
+        retry_limit: 'Automatic retries are exhausted. Use the resend button.',
+      };
+      const status =
+        result.reason === 'not_configured' ? 503 :
+        ['cooldown', 'busy', 'already_sent'].includes(result.reason) ? 429 :
+        result.reason === 'send_failed' ? 502 : 400;
+
+      await audit(sql, session.email, 'order.resend_receipt_failed', 'order', id, {
+        reason: result.reason,
+      });
+      return json({ error: messages[result.reason] ?? 'Could not send the receipt email.' }, status);
+    }
+
+    /**
+     * Safe Resend smoke test. Sends only to the signed-in operator's own admin
+     * email, contains no order or customer data, and never touches the ledger.
+     */
+    if (path === 'email-test' && method === 'POST') {
+      if (!resendConfigured(env)) {
+        return json({ error: 'Email is not configured on the server. Add RESEND_API_KEY and RESEND_FROM_EMAIL.' }, 503);
+      }
+      const to = String(session.email ?? '').trim();
+      if (!validEmail(to)) {
+        return json({ error: 'Your operator account has no valid email address.' }, 400);
+      }
+      const base = String(env.PUBLIC_URL || 'https://www.triosworld.in').replace(/\/+$/, '');
+      const sent = await sendResendEmail(env, {
+        to,
+        subject: 'TriosWorld email test - Resend is connected',
+        html: `<!doctype html><html><body style="margin:0;background:#f7f5f0;padding:24px;font-family:Arial,Helvetica,sans-serif;color:#171717;">
+          <div style="max-width:520px;margin:0 auto;background:#ffffff;border:1px solid #e4e1da;border-radius:14px;padding:28px;">
+            <p style="margin:0 0 6px;font-size:10px;letter-spacing:0.14em;text-transform:uppercase;color:#838383;">TriosWorld email test</p>
+            <h1 style="margin:0 0 12px;font-size:22px;">Resend is connected</h1>
+            <p style="font-size:14px;line-height:1.7;margin:0 0 10px;">The TriosWorld Worker successfully sent this test email to your operator account.</p>
+            <p style="font-size:14px;line-height:1.7;margin:0 0 10px;">No order, customer or payment data is included in this message.</p>
+            <p style="font-size:13px;margin:0;"><a href="${base}" style="color:#171717;">${base.replace(/^https?:\/\//, '')}</a></p>
+          </div>
+        </body></html>`,
+        text: [
+          'TriosWorld email test',
+          '',
+          'The TriosWorld Worker successfully sent this test email to your operator account.',
+          'No order, customer or payment data is included in this message.',
+          '',
+          base,
+        ].join('\n'),
+      });
+      if (!sent.ok) {
+        await audit(sql, session.email, 'email.test_failed', 'admin', session.sub, { status: sent.status });
+        return json({ error: `Resend rejected the test email: ${sent.error}` }, 502);
+      }
+      await audit(sql, session.email, 'email.test_sent', 'admin', session.sub, { message_id: sent.id });
+      return json({ ok: true, message: `Test email sent to ${maskEmail(to)}.`, to: maskEmail(to) });
     }
 
     if (path === 'customers' && method === 'GET') {

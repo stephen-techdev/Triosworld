@@ -737,7 +737,7 @@ async function authRateLimited(sql, mobile) {
   return (rows[0]?.n ?? 0) >= 5;
 }
 
-async function handleFunctions(request, url, env, ctx, sql) {
+async function handleFunctions(request, url, env, ctx, sql, exec) {
   const path = url.pathname.replace(/^\/functions\/v1\/?/, '').replace(/\/+$/, '');
   const method = request.method;
   const publicUrl = String(env.PUBLIC_URL || 'https://www.triosworld.in').replace(/\/+$/, '');
@@ -880,7 +880,7 @@ async function handleFunctions(request, url, env, ctx, sql) {
   }
 
   if (path === 'trios-pay' || path.startsWith('trios-pay/')) {
-    return await handlePay(request, url, env, ctx, sql);
+    return await handlePay(request, url, env, ctx, sql, exec);
   }
 
   if (path === 'trios-admin' || path.startsWith('trios-admin/')) {
@@ -918,7 +918,7 @@ function applyCors(response, request) {
 // ────────────────────────────────────────────────────────────────────────
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, executionCtx) {
     const url = new URL(request.url);
     const host = url.hostname.toLowerCase();
 
@@ -940,6 +940,7 @@ export default {
       const res = json(200, {
         ok: true, service: 'triosworld-worker', database: 'neon',
         storage: 'cloudinary', cloudinary: !!env.CLOUDINARY_CLOUD_NAME,
+        email: 'resend', email_configured: Boolean(env.RESEND_API_KEY && env.RESEND_FROM_EMAIL),
       });
       applyCors(res, request); return res;
     }
@@ -963,7 +964,7 @@ export default {
         const res = await handleStorage(request, url, env, sql);
         applyCors(res, request); return res;
       }
-      const res = await handleFunctions(request, url, env, ctx, sql);
+      const res = await handleFunctions(request, url, env, ctx, sql, executionCtx);
       applyCors(res, request); return res;
     } catch (error) {
       const res = json(500, {

@@ -5,7 +5,7 @@ import {
   LayoutDashboard, ShoppingBag, Users, Package, MessageSquare, Settings, LogOut,
   Loader2, Search, ChevronDown, Check, RefreshCw, Star, AlertTriangle, Save, Lock,
   ArrowLeft, TrendingUp, UserRound, X, Trash2, Download, Truck, FileText, Pencil, ImagePlus,
-  ArrowUp, ArrowDown, RotateCcw,
+  ArrowUp, ArrowDown, RotateCcw, Mail, Send,
 } from 'lucide-react';
 import SEO from '@/components/SEO';
 import { EASE } from '@/components/Motion';
@@ -30,7 +30,7 @@ import {
   AdminAuthError, adminLogout, changeAdminPassword, clearFeedback, createProduct, deleteCustomer, deleteGuest,
   deleteFeedback, deleteOrder, deleteProduct, getCustomer, getCustomers, getFeedback, getOrderEvents, getOrders, getOverview,
   getProducts, getSettings, getTrash, muteCustomer, normalizeProductColors, readSession, restoreOrder, saveSettings,
-  setFeedbackStatus, trashOrder, updateOrder, updateProduct,
+  setFeedbackStatus, trashOrder, updateOrder, updateProduct, resendOrderReceipt, sendTestEmail,
   uploadProductImage,
   type AdminCustomer, type AdminCustomerDetail, type AdminFeedback, type AdminOrder, type AdminProduct,
   type AdminSession, type Overview, type ProductColor,
@@ -242,6 +242,24 @@ function PaymentChip({ status }: { status: string }) {
   );
 }
 
+function EmailChip({ status }: { status?: AdminOrder['email_status'] }) {
+  if (!status) return null;
+  const map: Record<string, { label: string; className: string }> = {
+    sent: { label: 'email sent', className: 'bg-green-100 text-green-800' },
+    sending: { label: 'email sending', className: 'bg-amber-100 text-amber-800' },
+    pending: { label: 'email queued', className: 'bg-amber-100 text-amber-800' },
+    failed: { label: 'email failed', className: 'bg-red-100 text-red-700' },
+    no_email: { label: 'no email', className: 'bg-stone text-ink/60' },
+  };
+  const entry = map[status];
+  if (!entry) return null;
+  return (
+    <span className={`inline-flex items-center px-2.5 py-1 rounded-full text-[10px] font-bold uppercase tracking-wide ${entry.className}`}>
+      {entry.label}
+    </span>
+  );
+}
+
 /** Loads a section's data from the trios-admin function. */
 function useAdminData<T>(loader: () => Promise<T>, onAuthFail: () => void) {
   const [data, setData] = useState<T | null>(null);
@@ -346,6 +364,10 @@ function OrdersSection({ onAuthFail }: { onAuthFail: () => void }) {
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [deleteErr, setDeleteErr] = useState<string | null>(null);
   const [receiptErr, setReceiptErr] = useState<string | null>(null);
+  const [resendId, setResendId] = useState<string | null>(null);
+  const [emailNotice, setEmailNotice] = useState<string | null>(null);
+  const [testingEmail, setTestingEmail] = useState(false);
+  const [testEmailNotice, setTestEmailNotice] = useState<string | null>(null);
   const [trashId, setTrashId] = useState<string | null>(null);
   const [trashingId, setTrashingId] = useState<string | null>(null);
   const [trashErr, setTrashErr] = useState<string | null>(null);
@@ -403,17 +425,73 @@ function OrdersSection({ onAuthFail }: { onAuthFail: () => void }) {
     }
   };
 
+  /** Admin-only resend. The server re-checks paid status and rate-limits it. */
+  const resendReceiptEmail = async (order: AdminOrder) => {
+    setResendId(order.id);
+    setEmailNotice(null);
+    setReceiptErr(null);
+    try {
+      const res = await resendOrderReceipt(order.id);
+      setEmailNotice(res.message || `Receipt emailed for ${order.order_number}.`);
+      await reload();
+    } catch (err) {
+      if (err instanceof AdminAuthError) { onAuthFail(); return; }
+      setReceiptErr(err instanceof Error ? err.message : 'Could not send the receipt email.');
+    } finally {
+      setResendId(null);
+    }
+  };
+
+  /** Verifies the Resend secret/sender without touching any customer order. */
+  const sendEmailTest = async () => {
+    setTestingEmail(true);
+    setTestEmailNotice(null);
+    setReceiptErr(null);
+    try {
+      const res = await sendTestEmail();
+      setTestEmailNotice(res.message || 'Test email sent to your operator account.');
+    } catch (err) {
+      if (err instanceof AdminAuthError) { onAuthFail(); return; }
+      setReceiptErr(err instanceof Error ? err.message : 'Could not send the test email.');
+    } finally {
+      setTestingEmail(false);
+    }
+  };
+
   return (
     <div>
       <SectionHead title="Orders & Payments" subtitle="Every order, guest and registered" onRefresh={reload} loading={refreshing} />
 
       <p className="text-[11px] text-ink/60 mb-4 -mt-1 leading-relaxed">
         Download a PDF receipt for any order — it includes the delivery address and every item&rsquo;s
-        colour, size and quantity. Once an order is marked <strong>Delivered</strong> you can move it
+        colour, size and quantity. When a Razorpay payment is verified, Resend automatically emails
+        the customer a confirmation with that PDF attached. Failed, pending and cancelled payments
+        never send an email. Once an order is marked <strong>Delivered</strong> you can move it
         to Trash from its detail view; Trash keeps it 48 hours and then deletes it automatically
         (see the Trash tab). Nothing else is cleared on a schedule.
       </p>
 
+      <div className="flex flex-wrap items-center gap-2 mb-3">
+        <button
+          type="button"
+          onClick={sendEmailTest}
+          disabled={testingEmail}
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-medium bg-ivory border border-ink/15 hover:bg-stone/40 transition disabled:opacity-50"
+        >
+          {testingEmail ? <Loader2 size={12} className="animate-spin" /> : <Mail size={12} />}
+          {testingEmail ? 'Sending test…' : 'Send test email to me'}
+        </button>
+        <span className="text-[10px] text-ink/55">
+          Confirms the Resend key and verified sender without emailing a customer.
+        </span>
+      </div>
+
+      {testEmailNotice && (
+        <p className="text-xs text-green-700 mb-3" role="status">{testEmailNotice}</p>
+      )}
+      {emailNotice && (
+        <p className="text-xs text-green-700 mb-3" role="status">{emailNotice}</p>
+      )}
       {receiptErr && (
         <p className="text-xs text-red-600 mb-3" role="alert">{receiptErr}</p>
       )}
@@ -476,6 +554,7 @@ function OrdersSection({ onAuthFail }: { onAuthFail: () => void }) {
                     <div className="flex items-center gap-2 flex-wrap mb-1">
                       <span className="font-mono text-xs font-semibold">{order.order_number}</span>
                       <PaymentChip status={order.payment_status} />
+                      <EmailChip status={order.email_status} />
                       <span className="text-[11px] text-ink/65 capitalize">{order.status}</span>
                       {!order.user_id && (
                         <span className="text-[10px] uppercase tracking-wide text-ink/65 border border-ink/15 rounded-full px-2 py-0.5">
@@ -566,6 +645,8 @@ function OrdersSection({ onAuthFail }: { onAuthFail: () => void }) {
                       order={order}
                       onPatch={patch => setStatus(order, patch)}
                       onDownload={() => downloadReceipt(order)}
+                      onResend={() => resendReceiptEmail(order)}
+                      resending={resendId === order.id}
                       onTrash={() => setTrashId(trashId === order.id ? null : order.id)}
                       trashing={trashingId === order.id}
                     />
@@ -749,7 +830,7 @@ function TrashSection({ onAuthFail }: { onAuthFail: () => void }) {
   );
 }
 
-function OrderDetail({ order, onPatch, onDownload, onTrash, trashing }: { order: AdminOrder; onPatch: (patch: { status?: string; payment_status?: string }) => void; onDownload: () => void; onTrash: () => void; trashing: boolean }) {
+function OrderDetail({ order, onPatch, onDownload, onResend, onTrash, trashing, resending }: { order: AdminOrder; onPatch: (patch: { status?: string; payment_status?: string }) => void; onDownload: () => void; onResend: () => void; onTrash: () => void; trashing: boolean; resending: boolean }) {
   const [events, setEvents] = useState<{ id: string; event: string; detail: unknown; created_at: string }[] | null>(null);
   const [showEvents, setShowEvents] = useState(false);
 
@@ -765,6 +846,23 @@ function OrderDetail({ order, onPatch, onDownload, onTrash, trashing }: { order:
   };
 
   const addr = order.shipping_address ?? {};
+  const email = order.customer_email ?? addr.email ?? null;
+  const emailStatus = order.email_status ?? null;
+  const emailLabel: Record<string, string> = {
+    sent: 'Sent',
+    sending: 'Sending',
+    pending: 'Queued',
+    failed: 'Failed',
+    no_email: 'No email',
+  };
+  const emailTone: Record<string, string> = {
+    sent: 'bg-green-50 text-green-700 border-green-200',
+    sending: 'bg-amber-50 text-amber-700 border-amber-200',
+    pending: 'bg-amber-50 text-amber-700 border-amber-200',
+    failed: 'bg-red-50 text-red-700 border-red-200',
+    no_email: 'bg-stone/60 text-ink/60 border-ink/15',
+  };
+  const canResend = order.payment_status === 'paid' && Boolean(email);
 
   return (
     <div className="p-4 md:p-5 bg-stone/10 space-y-5">
@@ -832,6 +930,82 @@ function OrderDetail({ order, onPatch, onDownload, onTrash, trashing }: { order:
             </dl>
           </div>
         </div>
+      </div>
+
+      {/* Confirmation email — Resend delivery state + admin-only resend. */}
+      <div className="rounded-lg border border-ink/10 bg-ivory p-3.5">
+        <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-2">
+              <Mail size={14} className="text-ink/55" />
+              <p className="text-sm font-medium">Payment confirmation email</p>
+            </div>
+            <p className="text-[11px] text-ink/60 mt-1">
+              Sent automatically by Resend after the payment was verified; the A4 PDF receipt is attached.
+            </p>
+            <dl className="mt-2.5 text-xs space-y-1">
+              <div className="flex justify-between gap-3">
+                <dt className="text-ink/65 shrink-0">Customer email</dt>
+                <dd className={`text-right break-all font-medium ${email ? '' : 'text-ink/45'}`}>
+                  {email ?? 'Not provided'}
+                </dd>
+              </div>
+              <div className="flex justify-between gap-3 items-center">
+                <dt className="text-ink/65">Email status</dt>
+                <dd>
+                  <span className={`inline-flex items-center px-2 py-0.5 rounded-full border text-[10px] font-semibold ${emailTone[emailStatus ?? ''] ?? 'bg-stone/60 text-ink/60 border-ink/15'}`}>
+                    {emailLabel[emailStatus ?? ''] ?? 'Not sent'}
+                  </span>
+                </dd>
+              </div>
+              <div className="flex justify-between gap-3">
+                <dt className="text-ink/65">Receipt</dt>
+                <dd className="font-medium">{emailStatus === 'sent' ? 'PDF attached to email' : 'Not emailed yet'}</dd>
+              </div>
+              {order.email_sent_at && (
+                <div className="flex justify-between gap-3">
+                  <dt className="text-ink/65">Last sent</dt>
+                  <dd className="font-medium">{shortDate(order.email_sent_at)}</dd>
+                </div>
+              )}
+              {(order.email_retry_count ?? 0) > 0 && emailStatus !== 'sent' && (
+                <div className="flex justify-between gap-3">
+                  <dt className="text-ink/65">Attempts</dt>
+                  <dd className="font-medium">{order.email_retry_count}</dd>
+                </div>
+              )}
+              {order.email_last_error && (
+                <div className="flex justify-between gap-3">
+                  <dt className="text-ink/65 shrink-0">Last error</dt>
+                  <dd className="text-right text-red-600 break-words">{order.email_last_error}</dd>
+                </div>
+              )}
+            </dl>
+          </div>
+          <button
+            type="button"
+            onClick={onResend}
+            disabled={!canResend || resending}
+            title={
+              !canResend
+                ? order.payment_status !== 'paid'
+                  ? 'Only paid orders can be emailed'
+                  : 'No customer email on this order'
+                : 'Resend the confirmation email and PDF receipt'
+            }
+            className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-medium bg-ink text-ivory hover:bg-ink/80 transition disabled:opacity-40 disabled:cursor-not-allowed shrink-0"
+          >
+            {resending ? <Loader2 size={13} className="animate-spin" /> : <Send size={13} />}
+            {resending ? 'Sending…' : 'Resend receipt'}
+          </button>
+        </div>
+        {!canResend && (
+          <p className="text-[10px] text-ink/55 mt-2">
+            {order.payment_status !== 'paid'
+              ? 'Only a paid order can receive a payment confirmation email.'
+              : 'The customer did not provide an email address for this order.'}
+          </p>
+        )}
       </div>
 
       {/* Actions */}
